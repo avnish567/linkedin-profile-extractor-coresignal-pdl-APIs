@@ -343,24 +343,18 @@ class ProfileDocument(BaseModel):
 
 
 class FetchResult(BaseModel):
-    """Payload returned by any Fetcher implementation (Playwright or Fake).
-
-    Decouples raw HTML retrieval from parsing logic, enabling headless browser
-    swapping without touching business extraction code.
-    """
+    """Result of one API lookup or offline test lookup."""
 
     model_config = ConfigDict(extra="ignore")
 
     url: str
     status: Status
     reason: Reason | None = None
-    html: str | None = None
     document: ProfileDocument | None = None
     fetched_at: str = Field(
         default_factory=lambda: datetime.now(UTC).isoformat().replace("+00:00", "Z")
     )
     detail: str | None = None
-    extra_pages: dict[str, str] = Field(default_factory=dict)
 
 
 def classify_unreachable_status(reason: Reason | str) -> str:

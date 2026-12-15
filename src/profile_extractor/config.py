@@ -32,15 +32,12 @@ class ExtractorConfig(BaseModel):
     Attributes:
         input_file: Path to candidate spreadsheet (.xlsx).
         output_dir: Directory where JSON profiles and Excel reports are saved.
-        auth_state_path: Stored Playwright browser cookies (.auth/state.json).
         important_fields: Core fields evaluated for missingness in Meta block.
         delay_seconds_min: Minimum jitter delay between consecutive profile visits.
         delay_seconds_max: Maximum jitter delay between consecutive profile visits.
         polite_delay: Optional target polite wait between profiles (auto-sets min/max bounds).
         page_timeout_seconds: Hard deadline per page before marking TIMEOUT.
         max_profiles: Cap on valid profiles to process (None = unlimited).
-        headless: Whether Chromium runs invisibly or with visible window.
-        deep_details: Follow subpages for skills, certs, experience, and education.
         disextra: Disables supplemental discovery crawls (activity, interests).
         scroll_steps: Number of scroll steps per page (0 to 100).
         scroll_step_delay_ms: Pause between scroll increments in ms.
@@ -54,7 +51,6 @@ class ExtractorConfig(BaseModel):
 
     input_file: Path = Field(default=Path("input/profiles.xlsx"))
     output_dir: Path = Field(default=Path("output"))
-    auth_state_path: Path = Field(default=Path(".auth/state.json"))
     important_fields: list[str] = Field(
         default_factory=lambda: [
             "name",
@@ -71,8 +67,6 @@ class ExtractorConfig(BaseModel):
     polite_delay: float | None = Field(default=None, ge=0.0, le=60.0)
     page_timeout_seconds: float = Field(default=30.0, gt=0.0)
     max_profiles: int | None = Field(default=None)
-    headless: bool = Field(default=True)
-    deep_details: bool = Field(default=True)
     disextra: bool = Field(default=False)
     scroll_steps: int = Field(default=25, ge=0, le=100)
     scroll_step_delay_ms: int = Field(default=250, ge=50, le=5000)

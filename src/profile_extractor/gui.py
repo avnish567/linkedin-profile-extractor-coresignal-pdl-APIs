@@ -15,6 +15,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
+from profile_extractor.fetcher.coresignal_fetcher import OUTPUT_DIR
+
 # Path to persistent run state file (shared with CLI)
 STATE_FILE = Path(".run_state.json")
 
@@ -85,6 +87,9 @@ class ExtractorApp:
 
         # Reactive Variables
         self.input_var = tk.StringVar(value=default_input)
+        self.provider_var = tk.StringVar(value="PDL")
+        self._pdl_output = default_output
+        self.key_hint = tk.StringVar(value="Set PDL_API_KEY before launching the app.")
         self.output_var = tk.StringVar(value=default_output)
 
         self.prune_var = tk.BooleanVar(value=False)
@@ -120,7 +125,7 @@ class ExtractorApp:
 
         subtitle_lbl = ttk.Label(
             header_frame,
-            text="People Data Labs Person Enrichment · Set PDL_API_KEY before launching the app.",
+            textvariable=self.key_hint,
             style="SubHeader.TLabel",
         )
         subtitle_lbl.pack(anchor=tk.W, pady=(2, 0))
@@ -145,6 +150,12 @@ class ExtractorApp:
         )
         paths_frame.pack(fill=tk.X, pady=(0, 8))
 
+        ttk.Label(paths_frame, text="Provider:").grid(row=4, column=0, sticky=tk.W)
+        self.provider_box = ttk.Combobox(paths_frame, textvariable=self.provider_var,
+                                         values=("PDL", "CoreSignal"), state="readonly", width=16)
+        self.provider_box.grid(row=4, column=1, sticky=tk.W)
+        self.provider_var.trace_add("write", self._change_provider)
+
         # Candidate Spreadsheet Row
         ttk.Label(paths_frame, text="Candidate Spreadsheet (.xlsx, .csv):").grid(
             row=0, column=0, sticky=tk.W, padx=(0, 8), pady=3
@@ -166,13 +177,13 @@ class ExtractorApp:
         ttk.Label(paths_frame, text="Output Directory:").grid(
             row=2, column=0, sticky=tk.W, padx=(0, 8), pady=3
         )
-        output_entry = ttk.Entry(paths_frame, textvariable=self.output_var, width=54)
-        output_entry.grid(row=2, column=1, sticky=tk.EW, padx=(0, 8), pady=3)
+        self.output_entry = ttk.Entry(paths_frame, textvariable=self.output_var, width=54)
+        self.output_entry.grid(row=2, column=1, sticky=tk.EW, padx=(0, 8), pady=3)
 
         btn_box = ttk.Frame(paths_frame)
         btn_box.grid(row=2, column=2, sticky=tk.W, pady=3)
-        browse_output_btn = ttk.Button(btn_box, text="Browse...", command=self._browse_output)
-        browse_output_btn.pack(side=tk.LEFT, padx=(0, 4))
+        self.browse_output_btn = ttk.Button(btn_box, text="Browse...", command=self._browse_output)
+        self.browse_output_btn.pack(side=tk.LEFT, padx=(0, 4))
         open_output_btn = ttk.Button(btn_box, text="Open Folder", command=self._open_output_dir)
         open_output_btn.pack(side=tk.LEFT)
 
@@ -229,7 +240,7 @@ class ExtractorApp:
         workers_spin.pack(side=tk.LEFT, padx=(8, 0))
         ttk.Label(
             left_col,
-            text="Workers share the rate limit for your PDL key.",
+            text="Workers share the rate limit for the selected API key.",
             style="Hint.TLabel",
         ).pack(anchor=tk.W, padx=(20, 0))
 
@@ -364,6 +375,16 @@ class ExtractorApp:
         sec = float(val)
         self.polite_delay_lbl.config(text=f"Polite Delay Between Profiles: {sec:.1f} s")
 
+    def _change_provider(self, *_args: str) -> None:
+        core = self.provider_var.get() == "CoreSignal"
+        if core:
+            self._pdl_output = self.output_var.get()
+        self.output_var.set(OUTPUT_DIR if core else self._pdl_output)
+        self.output_entry.configure(state="readonly" if core else "normal")
+        self.browse_output_btn.configure(state="disabled" if core else "normal")
+        key = "CORESIGNAL_API_KEY" if core else "PDL_API_KEY"
+        self.key_hint.set(f"Set {key} before launching the app.")
+
     def _browse_input(self) -> None:
         """Open file picker dialog for candidate spreadsheet."""
         chosen = filedialog.askopenfilename(
@@ -428,8 +449,6 @@ class ExtractorApp:
                 "[warning]" in lower
                 or "blocked" in lower
                 or "rate limit" in lower
-                or "drift alarm" in lower
-                or "drift warning" in lower
             ):
                 tag = "warning"
             elif "ok" in lower or "completed" in lower or "execution finished" in lower:
@@ -472,7 +491,8 @@ class ExtractorApp:
             self.output_var.set(output_path_str)
 
         # Persist remembered state for future CLI and GUI sessions
-        _save_run_state({"last_input": str(input_path.resolve()), "last_output": output_path_str})
+        if self.provider_var.get() == "PDL":
+            _save_run_state({"last_input": str(input_path.resolve()), "last_output": output_path_str})
 
         # Assemble CLI argument list
         cmd: list[str] = [
@@ -481,6 +501,8 @@ class ExtractorApp:
             "-m",
             "profile_extractor",
             "run",
+            "--provider",
+            self.provider_var.get().lower(),
             "--input",
             str(input_path.resolve()),
             "--output",
@@ -514,7 +536,7 @@ class ExtractorApp:
             proc_env = {**os.environ, "PROFILE_EXTRACTOR_GUI_PROMPT": "1"}
             self.process = subprocess.Popen(
                 cmd,
-                stdin=subprocess.PIPE,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -546,8 +568,6 @@ class ExtractorApp:
                     break
                 if "Execution finished:" in raw_line and re.search(r"\b0 OK\b", raw_line):
                     self._last_run_had_zero_ok = True
-                if "[DRIFT_ALARM_PROMPT]" in raw_line:
-                    self.root.after(0, self._handle_drift_prompt, raw_line)
                 # Schedule safe UI update on main Tkinter thread
                 self.root.after(0, self._log_line, raw_line)
         except Exception as e:
@@ -557,25 +577,6 @@ class ExtractorApp:
                 proc.stdout.close()
             rc = proc.wait()
             self.root.after(0, self._on_process_finished, rc)
-
-    def _handle_drift_prompt(self, prompt_line: str) -> None:
-        """Ask the user whether to continue or stop when layout drift triggers."""
-        should_continue = messagebox.askyesno(
-            "Layout Drift Alarm",
-            "LinkedIn layout/parse warnings were detected on 3 profiles.\n"
-            "A diagnostic drift report has been saved in your output folder.\n\n"
-            "Do you want to continue extracting the remaining profiles?",
-        )
-        proc = self.process
-        if proc is not None and proc.stdin is not None:
-            try:
-                proc.stdin.write("y\n" if should_continue else "n\n")
-                proc.stdin.flush()
-            except Exception:
-                pass
-        if not should_continue:
-            self.status_var.set("Stopping After Drift Alarm...")
-            self.status_display.config(foreground="#ce9178")
 
     def _on_process_finished(self, returncode: int) -> None:
         """Handle completion of the background extraction process.
@@ -655,6 +656,8 @@ class ExtractorApp:
 
         # 3. Clear GUI fields
         self.input_var.set("")
+        self.provider_var.set("PDL")
+        self._pdl_output = "output"
         self.output_var.set("output")
         self.status_var.set("Presets Purged")
         self.status_display.config(foreground="#ce9178")
@@ -674,6 +677,7 @@ class ExtractorApp:
         Args:
             running: True if a background worker process is currently running.
         """
+        self.provider_box.configure(state="disabled" if running else "readonly")
         self._is_running = running
         if running:
             self.start_btn.config(state=tk.DISABLED)

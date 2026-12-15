@@ -8,10 +8,8 @@ import pytest
 from profile_extractor.cli import main
 from profile_extractor.config import ExtractorConfig
 from profile_extractor.fetcher import FakeFetcher
-from profile_extractor.fetcher.detection import detect_outcome
-from profile_extractor.models import FetchResult, Reason, Status
+from profile_extractor.models import Status
 from profile_extractor.orchestrator import run_pipeline
-from profile_extractor.parser import parse_profile
 from profile_extractor.reader import read_profile_urls
 from profile_extractor.urls import extract_slug, normalize_profile_url
 
@@ -141,55 +139,6 @@ class TestReviewDefectFixes:
         assert ret2 == 0
         assert (cli_output / "profiles" / "precedence-user.json").exists()
 
-    # Defect 4: Deep-page blocks trigger circuit breaker
-    def test_deep_page_blocks_handled_and_trigger_circuit_breaker(self, tmp_path: Path) -> None:
-        """Verify deep-page blocks pass through block handling and circuit breaker."""
-        input_xlsx = tmp_path / "deep_block.xlsx"
-        output_dir = tmp_path / "out"
-
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        assert ws is not None
-        ws.append(["Links"])
-        ws.append(["https://www.linkedin.com/in/user-1/"])
-        ws.append(["https://www.linkedin.com/in/user-2/"])
-        wb.save(input_xlsx)
-
-        # Custom fetcher: root profile has link to details/skills, but deep page returns BLOCKED
-        class DeepBlockedFetcher(FakeFetcher):
-            def fetch(self, url: str) -> FetchResult:
-                if "details" in url:
-                    return FetchResult(
-                        url=url,
-                        status=Status.UNREACHABLE,
-                        reason=Reason.BLOCKED,
-                        detail="Deep-page rate limited",
-                    )
-                return FetchResult(
-                    url=url,
-                    status=Status.OK,
-                    html=(
-                        "<html><body>"
-                        "<h1>User One</h1>"
-                        '<p class="headline">Software Engineer</p>'
-                        '<a href="/details/skills/">Show all 20 skills</a>'
-                        "</body></html>"
-                    ),
-                )
-
-        # Circuit breaker trips on block when stop_on_block=True
-        config = ExtractorConfig(
-            input_file=input_xlsx,
-            output_dir=output_dir,
-            deep_details=True,
-            stop_on_block=True,
-        )
-        summary = run_pipeline(config, DeepBlockedFetcher(), sleep_fn=lambda _: None)
-
-        # user-1 had deep block; circuit breaker halts so user-2 is skipped
-        assert summary.ok_count == 1
-        assert summary.not_processed_count == 1
-
     # Defect 5: max_profiles summary reconciliation
     def test_max_profiles_summary_reconciles(self, tmp_path: Path) -> None:
         """Verify RunSummary correctly reconciles rows_valid with not_processed_count."""
@@ -214,65 +163,6 @@ class TestReviewDefectFixes:
         assert summary.rows_valid == (
             summary.ok_count + summary.unreachable_count + summary.not_processed_count
         )
-
-    # Defect 6: HTTP error status code classification
-    def test_detect_outcome_http_status_codes(self) -> None:
-        """Verify HTTP 401, 403, 404, 410, 429, 999, 500, 503, 418 classification."""
-        url = "https://www.linkedin.com/in/sample/"
-        html = "<html><body>Error</body></html>"
-
-        # 401 -> NOT_VISIBLE
-        st, re, _ = detect_outcome(url, html, status_code=401)
-        assert st == Status.UNREACHABLE and re == Reason.NOT_VISIBLE
-
-        # 403 -> BLOCKED
-        st, re, _ = detect_outcome(url, html, status_code=403)
-        assert st == Status.UNREACHABLE and re == Reason.BLOCKED
-
-        # 404 -> NOT_FOUND
-        st, re, _ = detect_outcome(url, html, status_code=404)
-        assert st == Status.UNREACHABLE and re == Reason.NOT_FOUND
-
-        # 410 -> NOT_FOUND
-        st, re, _ = detect_outcome(url, html, status_code=410)
-        assert st == Status.UNREACHABLE and re == Reason.NOT_FOUND
-
-        # 429 & 999 -> BLOCKED
-        for code in (429, 999):
-            st, re, _ = detect_outcome(url, html, status_code=code)
-            assert st == Status.UNREACHABLE and re == Reason.BLOCKED
-
-        # 500 & 503 -> UNEXPECTED_ERROR
-        for code in (500, 503):
-            st, re, _ = detect_outcome(url, html, status_code=code)
-            assert st == Status.UNREACHABLE and re == Reason.UNEXPECTED_ERROR
-
-        # 418 / other 4xx -> UNEXPECTED_ERROR
-        st, re, _ = detect_outcome(url, html, status_code=418)
-        assert st == Status.UNREACHABLE and re == Reason.UNEXPECTED_ERROR
-
-    # Defect 7: Parser rejects error page headings
-    def test_parser_rejects_generic_error_page_as_unreachable(self) -> None:
-        """Verify error pages like 500 Internal Server Error are not accepted as valid profiles."""
-        error_html = """
-        <html>
-        <head><title>500 Internal Server Error</title></head>
-        <body>
-            <h1>Internal Server Error</h1>
-            <p>An unexpected error occurred. Please try again later.</p>
-        </body>
-        </html>
-        """
-        doc = parse_profile(
-            source_url="https://www.linkedin.com/in/error-page/",
-            slug="error-page",
-            html=error_html,
-            status=Status.OK,
-            important_fields=["name", "headline"],
-        )
-        assert doc.meta.status == Status.UNREACHABLE
-        assert doc.meta.reason == Reason.PARSE_FAILED
-        assert doc.profile.name is None
 
     # Defect 8: Worksheet selection scores valid link count over title match
     def test_worksheet_ranking_prefers_link_count_over_metadata_title(
@@ -360,7 +250,7 @@ class TestReviewDefectFixes:
     # New Edge-case 4: Writer strictly prevents directory traversal
     def test_writer_prevents_directory_traversal(self, tmp_path: Path) -> None:
         """Verify write_profile_json sanitizes explicit stems and prevents directory traversal."""
-        from profile_extractor.models import Meta, Profile, ProfileDocument, Status
+        from profile_extractor.models import Meta, Profile, ProfileDocument
         from profile_extractor.writer import write_profile_json
 
         doc = ProfileDocument(

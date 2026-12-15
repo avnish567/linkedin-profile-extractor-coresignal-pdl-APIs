@@ -213,8 +213,8 @@ class ProviderRunStopped(Exception):
 class PDLFetcher:
     """Look up a canonical profile URL. Workers share account limits and cooldowns."""
 
-    def __init__(self, timeout_seconds: float = 30.0) -> None:
-        self._key = os.environ.get("PDL_API_KEY", "").strip()
+    def __init__(self, timeout_seconds: float = 30.0, *, api_key: str | None = None) -> None:
+        self._key = (api_key if api_key is not None else os.environ.get("PDL_API_KEY", "")).strip()
         if not self._key:
             raise ValueError("Set PDL_API_KEY before starting People Data Labs extraction.")
         if not self._key.isascii() or not self._key.isprintable() or " " in self._key:

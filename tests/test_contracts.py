@@ -167,12 +167,10 @@ class TestConfig:
         cfg = ExtractorConfig()
         assert cfg.input_file == Path("input/profiles.xlsx")
         assert cfg.output_dir == Path("output")
-        assert cfg.auth_state_path == Path(".auth/state.json")
         assert cfg.delay_seconds_min == 1.0
         assert cfg.delay_seconds_max == 2.0
         assert cfg.page_timeout_seconds == 30.0
         assert cfg.max_profiles is None
-        assert cfg.headless is True
         assert cfg.stop_on_block is True
         assert cfg.log_level == "INFO"
         assert cfg.disextra is False
@@ -188,7 +186,6 @@ class TestConfig:
             """
             delay_seconds_min = 2.0
             delay_seconds_max = 6.0
-            headless = false
             log_level = "DEBUG"
             """,
             encoding="utf-8",
@@ -197,7 +194,6 @@ class TestConfig:
         cfg = load_config(custom_toml, overrides={"delay_seconds_max": 8.0, "max_profiles": 5})
         assert cfg.delay_seconds_min == 2.0
         assert cfg.delay_seconds_max == 8.0
-        assert cfg.headless is False
         assert cfg.log_level == "DEBUG"
         assert cfg.max_profiles == 5
 

@@ -117,7 +117,8 @@ def test_gui_purge_presets(root: tk.Tk, tmp_path: Path, monkeypatch: pytest.Monk
 
 
 
-def test_gui_workers_in_command(root: tk.Tk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("provider", ["PDL", "CoreSignal"])
+def test_gui_workers_in_command(provider: str, root: tk.Tk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify that specifying workers in GUI appends --workers to the CLI command."""
     mock_state_file = tmp_path / ".run_state.json"
     monkeypatch.setattr("profile_extractor.gui.STATE_FILE", mock_state_file)
@@ -144,20 +145,28 @@ def test_gui_workers_in_command(root: tk.Tk, tmp_path: Path, monkeypatch: pytest
     app = ExtractorApp(root)
     app.input_var.set(str(mock_input))
     app.output_var.set(str(tmp_path / "out"))
+    assert app.provider_var.get() == "PDL"
+    app.provider_var.set("CoreSignal")
+    assert app.output_var.get() == "Output_Via_CoreSignal_API"
+    app.provider_var.set("PDL")
+    assert app.output_var.get() == str(tmp_path / "out")
+    app.provider_var.set(provider)
     app.workers_var.set(4)
 
     app._start_extraction()
 
+    assert spawned_cmd[spawned_cmd.index("--provider") + 1] == provider.lower()
+    assert spawned_cmd[spawned_cmd.index("--output") + 1] == app.output_var.get()
     assert "--workers" in spawned_cmd
     w_idx = spawned_cmd.index("--workers")
     assert spawned_cmd[w_idx + 1] == "4"
 
 
 
-def test_gui_console_expand_toggle_and_drift_prompt(
+def test_gui_console_expand_toggle(
     root: tk.Tk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify console expand/restore button and drift alarm interactive prompt."""
+    """Verify console expand/restore button."""
     mock_state_file = tmp_path / ".run_state.json"
     monkeypatch.setattr("profile_extractor.gui.STATE_FILE", mock_state_file)
 
@@ -179,30 +188,6 @@ def test_gui_console_expand_toggle_and_drift_prompt(
     assert str(app._console_expanded) == "False"
     assert len(app.paned_window.panes()) == 2  # type: ignore[no-untyped-call]
     assert "Expand" in str(app.toggle_console_btn.cget("text"))
-
-    # Test drift prompt sending y/n to process stdin
-    written: list[str] = []
-
-    class MockStdin:
-        def write(self, data: str) -> int:
-            written.append(data)
-            return len(data)
-
-        def flush(self) -> None:
-            pass
-
-    class MockProc:
-        stdin = MockStdin()
-
-    monkeypatch.setattr(app, "process", MockProc())
-    monkeypatch.setattr(messagebox, "askyesno", lambda *_a, **_kw: True)
-    app._handle_drift_prompt("[DRIFT_ALARM_PROMPT] test")
-    assert written[-1] == "y\n"
-
-    monkeypatch.setattr(messagebox, "askyesno", lambda *_a, **_kw: False)
-    app._handle_drift_prompt("[DRIFT_ALARM_PROMPT] test")
-    assert written[-1] == "n\n"
-
 
 
 def test_gui_zero_ok_detection_avoids_multiples_of_ten(
@@ -234,3 +219,19 @@ def test_gui_zero_ok_detection_avoids_multiples_of_ten(
     app.process = MockProc("Execution finished: 0 OK, 30 Unreachable\n")  # type: ignore[assignment]
     app._stream_output()
     assert app._last_run_had_zero_ok is True
+
+
+def test_gui_entry_points(monkeypatch):
+    from profile_extractor import cli, gui
+
+    monkeypatch.setattr(gui, "launch_gui", lambda: 17)
+    assert gui.main() == 17
+    assert cli.main(["gui"]) == 17
+
+
+@pytest.mark.parametrize("provider", ["pdl", "coresignal"])
+def test_gui_provider_needs_no_input(monkeypatch, provider):
+    from profile_extractor.cli import _choose_provider
+
+    monkeypatch.setenv("PROFILE_EXTRACTOR_GUI_PROMPT", "1")
+    assert _choose_provider(provider) == provider

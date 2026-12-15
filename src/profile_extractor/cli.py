@@ -1,6 +1,7 @@
-"""Command-line entry points for PDL extraction and offline profile tools."""
+﻿"""Command-line entry points for PDL and CoreSignal extraction."""
 
 import argparse
+import getpass
 import json
 import os
 import subprocess
@@ -10,20 +11,13 @@ from pathlib import Path
 
 # Configuration loaders: read TOML files and merge command-line flags
 from profile_extractor.config import load_config, read_config_file
-
-# Offline drift reporting and rework kit commands
-from profile_extractor.drift_report import (
-    run_add_fixture_command,
-    run_reparse_command,
-    run_reparse_run_command,
-)
-
 from profile_extractor.fetcher import FakeFetcher, Fetcher
+from profile_extractor.fetcher.coresignal_fetcher import OUTPUT_DIR, CoreSignalFetcher
 from profile_extractor.fetcher.pdl_fetcher import PDLFetcher
-from profile_extractor.models import PROVIDER_STOP_REASONS
 
 # Centralized logging setup
 from profile_extractor.logging_setup import setup_logging
+from profile_extractor.models import PROVIDER_STOP_REASONS
 
 # Core pipeline execution engine
 from profile_extractor.orchestrator import run_pipeline
@@ -155,7 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
     Configures subcommands:
     - 'run': Executes profile extraction pipeline (default subcommand).
     - 'login': Checks local PDL key configuration.
-    - 'logout': Clears saved session authentication and/or remembered paths.
+    - 'logout': Clears remembered paths.
 
     Returns:
         Configured ArgumentParser instance.
@@ -171,6 +165,8 @@ def build_parser() -> argparse.ArgumentParser:
     # Subcommand: 'run' (Core extraction pipeline)
     # --------------------------------------------------------------------------
     run_parser = subparsers.add_parser("run", help="Run the profile extraction pipeline")
+
+    run_parser.add_argument("--provider", choices=("pdl", "coresignal"), help="Require the terminal selection to match this provider")
 
     # Positional shorthand arguments: allows typing `.\run profiles.xlsx output_dir`
     run_parser.add_argument(
@@ -220,20 +216,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--fast",
         action="store_true",
         help="Fast mode: minimal polite delays (0.5s - 1.0s) for quick testing/demos",
-    )
-    run_parser.add_argument(
-        "--visible",
-        "--headed",
-        dest="visible",
-        action="store_true",
-        help=argparse.SUPPRESS,
-    )
-    run_parser.add_argument(
-        "--deep",
-        dest="deep_details",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help=argparse.SUPPRESS,
     )
     run_parser.add_argument(
         "--prune-stale",
@@ -299,50 +281,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # --------------------------------------------------------------------------
-    # Subcommand: 'login' (Interactive session creation)
+    # Subcommand: 'login' (Local API key check)
     # --------------------------------------------------------------------------
     login_parser = subparsers.add_parser(
         "login",
-        help="Check whether PDL_API_KEY is configured locally",
+        help="Check whether the selected provider key is configured locally",
     )
-    login_parser.add_argument(
-        "--auth-path",
-        default=None,
-        help=argparse.SUPPRESS,
-    )
-
-    # --------------------------------------------------------------------------
-    # Subcommand: 'logout' (Session & path reset)
-    # --------------------------------------------------------------------------
-    logout_parser = subparsers.add_parser(
-        "logout",
-        aliases=["clean-session", "reset-session", "reset"],
-        help="Clear saved LinkedIn session, input location, and output location",
-    )
-    logout_parser.add_argument(
-        "target",
-        nargs="?",
-        default="all",
-        help="Target to reset: 'all' (default: resets all 3), 'session', or 'paths'",
-    )
-    logout_parser.add_argument(
-        "--auth-path",
-        default=None,
-        help="Path to session state file (defaults to .auth/state.json)",
-    )
-    logout_parser.add_argument(
-        "--all",
-        dest="all_flag",
-        action="store_true",
-        default=False,
-        help="Clear session AND remembered input/output paths (default behavior)",
-    )
-    logout_parser.add_argument(
-        "--session-only",
-        action="store_true",
-        default=False,
-        help="Clear only the LinkedIn session cookie, preserving remembered paths",
-    )
+    login_parser.add_argument("--provider", choices=("pdl", "coresignal"), help="Require the terminal selection to match this provider")
+    subparsers.add_parser("reset", aliases=["logout"], help="Clear remembered input and output paths")
 
     # --------------------------------------------------------------------------
     # Subcommand: 'gui' (Graphical user interface)
@@ -352,49 +298,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Launch the graphical user interface assistant",
     )
 
-    # --------------------------------------------------------------------------
-    # Subcommands: Offline drift rework kit ('reparse', 'add-fixture', 'reparse-run')
-    # --------------------------------------------------------------------------
-    reparse_parser = subparsers.add_parser(
-        "reparse",
-        help="Re-run the parser offline on HTML saved in a drift report folder",
-    )
-    reparse_parser.add_argument(
-        "report_path",
-        help="Path to a drift report folder (or output directory containing drift_reports/)",
-    )
-
-    add_fixture_parser = subparsers.add_parser(
-        "add-fixture",
-        help="Copy failing HTML from a drift report into a gitignored local regression test",
-    )
-    add_fixture_parser.add_argument(
-        "report_path",
-        help="Path to a drift report folder (or output directory containing drift_reports/)",
-    )
-    add_fixture_parser.add_argument(
-        "--fixture-dir",
-        default=None,
-        help="Optional target directory (defaults to tests/fixtures/private/drift/<report>)",
-    )
-
-    reparse_run_parser = subparsers.add_parser(
-        "reparse-run",
-        help="Regenerate all profile JSONs in an output folder from saved _raw_html/*.html",
-    )
-    reparse_run_parser.add_argument(
-        "output_dir",
-        help="Path to a past output directory containing _raw_html/",
-    )
 
     return parser
+
+
+def _choose_provider(required: str | None) -> str | None:
+    if required and os.environ.get("PROFILE_EXTRACTOR_GUI_PROMPT") == "1":
+        return required
+    choices = {"1": "pdl", "pdl": "pdl", "2": "coresignal", "coresignal": "coresignal"}
+    while True:
+        try:
+            answer = input("Choose an API: [1] PDL or [2] CoreSignal: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("Provider selection cancelled.", file=sys.stderr)
+            return None
+        selected = choices.get(answer)
+        if selected:
+            break
+        print("Enter 1 for PDL or 2 for CoreSignal.")
+    if required and required != selected:
+        print(f"Selection differs from --provider {required}. Run cancelled.", file=sys.stderr)
+        return None
+    return selected
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Primary entry point for the profile_extractor CLI execution.
 
     Coordinates command line argument parsing, subcommand routing, path resolution,
-    session health checks, pipeline invocation, and output folder presentation.
+    provider selection, pipeline invocation, and output folder presentation.
 
     Args:
         argv: Command-line arguments list (defaults to sys.argv[1:]).
@@ -412,13 +344,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "run",
         "login",
         "logout",
-        "clean-session",
-        "reset-session",
         "reset",
         "gui",
-        "reparse",
-        "add-fixture",
-        "reparse-run",
         "-h",
         "--help",
     ]
@@ -429,92 +356,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.command == "login":
+        args.provider = _choose_provider(args.provider)
+        if not args.provider:
+            return 1
+
     # If no valid subcommand is resolved, display help information
     if not args.command:
         parser.print_help()
         return 0
 
-    # ==========================================================================
-    # Handler: Offline drift rework kit
-    # ==========================================================================
-    if args.command == "reparse":
-        try:
-            return run_reparse_command(Path(args.report_path))
-        except Exception as e:
-            print(f"[ERROR] reparse failed: {e}", file=sys.stderr)
-            return 1
-
-    if args.command == "add-fixture":
-        try:
-            fixture_dir = Path(args.fixture_dir) if args.fixture_dir else None
-            run_add_fixture_command(Path(args.report_path), fixture_root=fixture_dir)
-            return 0
-        except Exception as e:
-            print(f"[ERROR] add-fixture failed: {e}", file=sys.stderr)
-            return 1
-
-    if args.command == "reparse-run":
-        try:
-            return run_reparse_run_command(Path(args.output_dir))
-        except Exception as e:
-            print(f"[ERROR] reparse-run failed: {e}", file=sys.stderr)
-            return 1
-
-    # ==========================================================================
-    # Handler: logout / clean-session / reset-session / reset
-    # ==========================================================================
-    if args.command in ("logout", "clean-session", "reset-session", "reset"):
-        # Resolve target authentication path (defaults to .auth/state.json)
-        target_auth = Path(args.auth_path or ".auth/state.json")
-        target = (getattr(args, "target", None) or "all").lower()
-
-        # Determine whether to clear session cookies
-        clear_session = target in ("all", "session") and not getattr(args, "paths_only", False)
-
-        # Determine whether to clear remembered path state (.run_state.json)
-        clear_paths = (
-            getattr(args, "all_flag", False)
-            or getattr(args, "all", False)
-            or target in ("all", "paths")
-            or not getattr(args, "session_only", False)
-        )
-
-        # 1. Delete session state file if requested
-        if clear_session:
-            if target_auth.is_file():
-                target_auth.unlink()
-                print(f"[OK] LinkedIn session removed: {target_auth}")
-            else:
-                print(f"No active session found at: {target_auth}")
-            if target_auth.parent.exists():
-                for w_file in target_auth.parent.glob("state_worker_*.json"):
-                    try:
-                        w_file.unlink()
-                        print(f"[OK] Worker session removed: {w_file}")
-                    except Exception:
-                        pass
-
-        # 2. Delete remembered path history file if requested
-        if clear_paths:
-            if STATE_FILE.is_file():
-                STATE_FILE.unlink()
-                print(f"[OK] Remembered path history removed: {STATE_FILE}")
-                print("     (both input and output locations reset)")
-            else:
-                print(f"No remembered path history found at: {STATE_FILE}")
-
-        print("Logout complete. All 3 (session, input location, and output location) are reset.")
-        print("PDL credentials are managed through the PDL_API_KEY environment variable.")
+    if args.command in ("reset", "logout"):
+        STATE_FILE.unlink(missing_ok=True)
+        print("Remembered input and output paths cleared.")
         return 0
 
     # ==========================================================================
-    # Handler: login (Interactive Session Setup)
+    # Handler: login (Local API key check)
     # ==========================================================================
     if args.command == "login":
-        if os.environ.get("PDL_API_KEY", "").strip():
-            print("PDL_API_KEY is configured. The next lookup will verify provider access.")
+        key = "CORESIGNAL_API_KEY" if args.provider == "coresignal" else "PDL_API_KEY"
+        if os.environ.get(key, "").strip():
+            print(f"{key} is configured. The next lookup will verify provider access.")
             return 0
-        print("Set PDL_API_KEY in your environment before starting extraction.", file=sys.stderr)
+        print(f"Set {key} in your environment before starting extraction.", file=sys.stderr)
         return 1
 
     # ==========================================================================
@@ -544,6 +409,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         # 1. Resolve Input Spreadsheet Path
         # Precedence: Explicit CLI arg > Remembered run state > config.toml
         # ----------------------------------------------------------------------
+        if not args.fake and not input_choice:
+            default = run_state.get("last_input") or config_data.get("input_file")
+            hint = f" [{default}]" if default else ""
+            try:
+                entered = input(f"Excel file containing LinkedIn URLs{hint}: ").strip().strip('"')
+            except (EOFError, KeyboardInterrupt):
+                return 1
+            input_choice = entered or default
+
         input_path: Path | None = None
         if input_choice:
             candidate = Path(input_choice)
@@ -618,6 +492,29 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("=" * 70 + "\n", file=sys.stderr)
             return 1
 
+        api_key = None
+        if not args.fake:
+            args.provider = _choose_provider(args.provider)
+            if not args.provider:
+                return 1
+            platform = "PDL" if args.provider == "pdl" else "CoreSignal"
+            configured = os.environ.get(f"{platform.upper()}_API_KEY", "").strip()
+            if not sys.stdin.isatty() and not configured:
+                print(f"Set {platform.upper()}_API_KEY for a noninteractive run.", file=sys.stderr)
+                return 1
+            if sys.stdin.isatty():
+                hint = " Or press Enter to use the configured key." if configured else ""
+                try:
+                    api_key = getpass.getpass(
+                        f"Paste your {platform} API key, then press Enter.{hint} "
+                    ).strip() or configured
+                except (EOFError, KeyboardInterrupt, OSError):
+                    print("API key entry cancelled.", file=sys.stderr)
+                    return 1
+                if not api_key:
+                    print(f"A {platform} API key is required.", file=sys.stderr)
+                    return 1
+
         overrides["input_file"] = input_path
 
         # ----------------------------------------------------------------------
@@ -625,7 +522,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Precedence: Explicit CLI arg > Remembered run state > config.toml > 'output'
         # ----------------------------------------------------------------------
         out_dir_path: Path
-        if output_choice:
+        if args.provider == "coresignal":
+            out_dir_path = Path(OUTPUT_DIR)
+            if output_choice and Path(output_choice).resolve() != out_dir_path.resolve():
+                print(f"CoreSignal output goes in {OUTPUT_DIR}. Omit the output argument.", file=sys.stderr)
+                return 1
+            if run_state.get("last_output") and Path(run_state["last_output"]).resolve() == out_dir_path.resolve():
+                print("CoreSignal destination is also the remembered PDL folder. Select a different PDL folder first.", file=sys.stderr)
+                return 1
+        elif output_choice:
             candidate_out = Path(output_choice)
             # Guard against specifying an existing file path as the output directory
             if candidate_out.is_file():
@@ -660,7 +565,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"\n[ERROR] Cannot write to output directory '{out_dir_path}': {out_err}\n",
                 file=sys.stderr,
             )
-            run_state.pop("last_output", None)
+            if args.provider == "pdl":
+                run_state.pop("last_output", None)
             _save_run_state(run_state)
             return 1
 
@@ -675,10 +581,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.fast:
             overrides["delay_seconds_min"] = 0.5
             overrides["delay_seconds_max"] = 1.0
-        if getattr(args, "visible", False):
-            overrides["headless"] = False
-        if getattr(args, "deep_details", None) is not None:
-            overrides["deep_details"] = args.deep_details
         if getattr(args, "prune_stale", False):
             overrides["prune_stale"] = True
         if getattr(args, "disextra", False):
@@ -733,19 +635,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Workers: {config.workers} concurrent workers")
 
         # ----------------------------------------------------------------------
-        # 4. Instantiate Fetcher with Session Health Check
+        # 4. Instantiate Fetcher for the selected provider
         # ----------------------------------------------------------------------
         fetcher: Fetcher
         if args.fake:
-            # FakeFetcher returns mock HTML fixtures without network access
             fetcher = FakeFetcher()
         else:
             try:
-                fetcher = PDLFetcher(timeout_seconds=config.page_timeout_seconds)
+                client = CoreSignalFetcher if args.provider == "coresignal" else PDLFetcher
+                fetcher = client(timeout_seconds=config.page_timeout_seconds, api_key=api_key)
             except ValueError as exc:
                 print(f"Error: {exc}", file=sys.stderr)
                 return 1
-            print("Provider: People Data Labs Person Enrichment")
+            print("Provider: CoreSignal Base Employee" if args.provider == "coresignal" else "Provider: People Data Labs Person Enrichment")
 
         # ----------------------------------------------------------------------
         # 5. Execute Pipeline and Pop Output Folder in Windows Explorer
@@ -759,23 +661,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"{summary.not_processed_count} Not Processed. "
                 f"Output saved to {summary.output_dir}"
             )
-            raw_html_dir = config.output_dir / "_raw_html"
-            if args.fake and raw_html_dir.is_dir():
-                print(
-                    f"[INFO] Raw HTML backups saved in {raw_html_dir} "
-                    "(contains personal profile data; gitignored)."
-                )
-            if summary.parse_warnings_count > 0 and summary.drift_report_dir:
-                print(
-                    "\n[DRIFT ALARM] Layout/parse warnings detected on "
-                    f"{summary.parse_warnings_count} profile(s)!"
-                )
-                print(f"              Read: {Path(summary.drift_report_dir) / 'WHAT_HAPPENED.txt'}")
-                print(
-                    f"              Offline test: python -m profile_extractor reparse "
-                    f'"{summary.drift_report_dir}"\n'
-                )
-
             # Automatically pop open a single Windows File Explorer window directly into profiles/
             # (Skipped if --no-open was requested, preventing Windows from locking the output folder)
             if not getattr(args, "no_open", False):
@@ -805,7 +690,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     pass
 
             if any(reason.value in summary.unreachable_by_reason for reason in PROVIDER_STOP_REASONS):
-                print("PDL stopped the run. See unreachable_profiles.xlsx for details.", file=sys.stderr)
+                print(f"{args.provider.upper()} stopped the run. See unreachable_profiles.xlsx for details.", file=sys.stderr)
                 return 1
             if summary.rows_valid > 0 and summary.ok_count == 0:
                 print(

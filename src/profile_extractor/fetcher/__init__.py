@@ -1,16 +1,9 @@
-"""Fetcher protocol, offline test fetcher, and compatibility helpers."""
+"""API fetcher protocol and offline test fetcher."""
 
 from collections.abc import Mapping
 from typing import Protocol
 
-from profile_extractor.fetcher.detection import detect_outcome
-from profile_extractor.fetcher.login import (
-    ensure_worker_logins,
-    get_worker_auth_path,
-    is_session_expired,
-    run_interactive_login,
-)
-from profile_extractor.models import FetchResult, Reason, Status
+from profile_extractor.models import FetchResult, Meta, Profile, ProfileDocument, Reason, Status
 from profile_extractor.urls import extract_slug
 
 
@@ -18,7 +11,7 @@ class Fetcher(Protocol):
     """Protocol defining the interface for fetching LinkedIn profiles."""
 
     def fetch(self, url: str) -> FetchResult:
-        """Fetch the page at the given canonical profile URL."""
+        """Look up the profile at the given canonical profile URL."""
         ...
 
     def close(self) -> None:
@@ -54,7 +47,10 @@ class FakeFetcher:
             return FetchResult(
                 url=url,
                 status=Status.OK,
-                html=f"<html><head><title>{slug}</title></head><body><h1>{slug}</h1></body></html>",
+                document=ProfileDocument(
+                    meta=Meta(source_url=url, slug=slug, status=Status.OK),
+                    profile=Profile(name=slug),
+                ),
             )
 
         return FetchResult(
@@ -73,9 +69,4 @@ __all__ = [
     "FakeFetcher",
     "FetchResult",
     "Fetcher",
-    "detect_outcome",
-    "ensure_worker_logins",
-    "get_worker_auth_path",
-    "is_session_expired",
-    "run_interactive_login",
 ]

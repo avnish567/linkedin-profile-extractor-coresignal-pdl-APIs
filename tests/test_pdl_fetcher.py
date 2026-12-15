@@ -56,6 +56,7 @@ def pdl(monkeypatch):
 
 
 def run_sheet(tmp_path, monkeypatch, count):
+    monkeypatch.setattr("builtins.input", lambda prompt: "1")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "STATE_FILE", tmp_path / "state.json")
     book = Workbook()
@@ -110,10 +111,6 @@ def test_default_cli_mixed_outcomes(tmp_path, monkeypatch, pdl):
             ),
             (404, {}, b""),
         ]
-    )
-    monkeypatch.setattr(
-        "profile_extractor.orchestrator.parse_profile",
-        lambda **kw: pytest.fail("PDL results entered the HTML parser"),
     )
     assert run_sheet(tmp_path, monkeypatch, 2) == 0
     assert len(requests) == 2

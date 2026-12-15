@@ -11,6 +11,7 @@ from profile_extractor.config import ExtractorConfig
 from profile_extractor.fetcher import FakeFetcher
 from profile_extractor.models import FetchResult, Reason, Status
 from profile_extractor.orchestrator import run_pipeline
+from tests import successful_lookup
 
 
 class TestWalkingSkeleton:
@@ -34,11 +35,7 @@ class TestWalkingSkeleton:
         wb.save(input_xlsx)
 
         outcomes: dict[str, FetchResult | Exception] = {
-            "user-ok": FetchResult(
-                url="https://www.linkedin.com/in/user-ok/",
-                status=Status.OK,
-                html="<html><body><h1>User OK</h1></body></html>",
-            ),
+            "user-ok": successful_lookup("https://www.linkedin.com/in/user-ok/", name="Valid Candidate"),
             "user-not-found": FetchResult(
                 url="https://www.linkedin.com/in/user-not-found/",
                 status=Status.UNREACHABLE,
@@ -52,11 +49,7 @@ class TestWalkingSkeleton:
                 detail="Login wall encountered",
             ),
             "user-crashed": RuntimeError("Underlying socket connection reset"),
-            "user-ok-2": FetchResult(
-                url="https://www.linkedin.com/in/user-ok-2/",
-                status=Status.OK,
-                html="<html><body><h1>User OK 2</h1></body></html>",
-            ),
+            "user-ok-2": successful_lookup("https://www.linkedin.com/in/user-ok-2/", name="Valid Candidate"),
         }
 
         fetcher = FakeFetcher(outcomes=outcomes)
@@ -150,11 +143,7 @@ class TestWalkingSkeleton:
         wb.save(input_xlsx)
 
         outcomes: dict[str, FetchResult | Exception] = {
-            "first-ok": FetchResult(
-                url="https://www.linkedin.com/in/first-ok/",
-                status=Status.OK,
-                html="<html><body><h1>First User</h1><p>Software Engineer</p></body></html>",
-            ),
+            "first-ok": successful_lookup("https://www.linkedin.com/in/first-ok/", name="Valid Candidate"),
             "blocked-candidate": FetchResult(
                 url="https://www.linkedin.com/in/blocked-candidate/",
                 status=Status.UNREACHABLE,
@@ -324,18 +313,11 @@ class TestWalkingSkeleton:
         assert (out3 / "profiles" / "output-intent-user.json").exists()
 
     def test_cli_logout_command(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Verify logout/clean-session command cleanly removes session and path memory."""
         state_file = tmp_path / ".run_state.json"
         state_file.write_text("{}", encoding="utf-8")
         monkeypatch.setattr("profile_extractor.cli.STATE_FILE", state_file)
 
-        auth_file = tmp_path / "test_state.json"
-        auth_file.write_text("{}", encoding="utf-8")
-        assert auth_file.is_file()
-
-        ret = main(["logout", "--auth-path", str(auth_file)])
-        assert ret == 0
-        assert not auth_file.exists()
+        assert main(["logout"]) == 0
         assert not state_file.exists()
 
     def test_cli_fails_honestly_when_no_input_provided_after_reset(
