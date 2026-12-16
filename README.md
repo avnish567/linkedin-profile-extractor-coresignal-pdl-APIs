@@ -88,19 +88,6 @@ Run this command in PowerShell to look up every unique, valid profile in the spr
 
 **Before you run** — Back up any results you want to keep. The extractor checks the profile from step 4 again, which may use another credit. A repeat lookup can overwrite or remove an existing JSON file.
 
-## Desktop interface and saved paths
-
-For the GUI, set the selected provider's key in the same PowerShell session before launching. This example prompts privately for PDL. For CoreSignal, replace `PDL_API_KEY` with `CORESIGNAL_API_KEY`.
-
-```powershell
-$env:PDL_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'API key' -AsSecureString)).Password
-.\run.bat gui
-```
-
-Select the provider and input file, confirm the output folder, and start extraction. Close the PowerShell session when finished to discard the session variable.
-
-The extractor can remember paths in `.run_state.json`. PDL defaults to `output` when no destination is supplied, remembered, or configured. Run `.\run.bat reset` to forget saved paths without deleting credentials or results.
-
 ## Manual troubleshooting
 
 These are suggested steps you can take if a run fails or returns unexpected results. Start with the terminal message and the `detail` column in `unreachable_profiles.xlsx` if the extractor created that report.
