@@ -1,8 +1,8 @@
-﻿# LinkedIn Profile Extractor
+# LinkedIn Profile Extractor
 
 Turn a spreadsheet of LinkedIn person URLs into one JSON file per matched profile. Each run uses **one provider** — People Data Labs (PDL) Person Enrichment or CoreSignal Base Employee. The extractor sends profile identifiers to that provider. You do not need a LinkedIn login.
 
-This guide uses Windows PowerShell. For macOS or Linux, see [Other operating systems](#other-operating-systems). You can verify the setup offline before spending API credits.
+This guide uses Windows PowerShell. For macOS or Linux, see [Other operating systems](#other-operating-systems).
 
 ## 1. Get the project
 
@@ -31,61 +31,26 @@ py -3.13 -m venv .venv
 .\run.bat run --help
 ```
 
-You should see options including `--input`, `--provider`, and `--max-profiles`. On subsequent runs, start at step 4.
+You should see options including `--input`, `--provider`, and `--max-profiles`. On subsequent runs, start at step 3.
 
-## 3. Try one offline lookup
+## 3. Prepare your spreadsheet and API key
 
-This optional test creates a sample CSV and uses synthetic data. It makes no provider requests and needs no key. Use a fresh demo folder so the example does not overwrite existing results.
+1. Create `candidates.xlsx` in the same folder as `run.bat`.
+2. Type `LinkedIn URL` in cell **A1**. Starting in **A2**, paste one LinkedIn profile URL per row and save the file. Use links like `https://www.linkedin.com/in/profile-handle/`.
+3. Have your [PDL Person Enrichment](https://docs.peopledatalabs.com/docs/quickstart-person-enrichment-api) or [CoreSignal Base Employee](https://docs.coresignal.com/api-introduction/apis-overview) API key ready. Keep it out of the spreadsheet.
 
-```powershell
-New-Item -ItemType Directory -Path .\output\demo -Force | Out-Null
-"LinkedIn URL", "https://www.linkedin.com/in/example-person/" | Set-Content .\output\demo\demo.csv -Encoding ascii
-.\run.bat run --input .\output\demo\demo.csv --output .\output\demo --fake --no-open
-Get-Content .\output\demo\profiles\example-person.json
-```
+## 4. Look up one profile
 
-Expect **1 OK, 0 Unreachable, 0 Not Processed**. This confirms spreadsheet reading and JSON writing. Only a live lookup can verify your API access.
-
-## 4. Prepare your candidates and key
-
-Create `candidates.xlsx` beside `run.bat`. The workbook is excluded from Git. You can also use an existing `.xlsx`, `.xlsm`, or `.csv` file. Quote paths containing spaces.
-
-| Cell | Enter |
-| --- | --- |
-| A1 | `LinkedIn URL` |
-| A2 | A real person URL such as `https://www.linkedin.com/in/profile-handle/` |
-| A3 onward | One additional person URL per row |
-
-Replace the example handle with a real one. Use person profiles under `/in/`. Company pages and search results are unsuitable. Save the file before running.
-
-Obtain a key with access to your chosen product and check your available credits.
-
-| Terminal choice | Product | Optional environment variable |
-| --- | --- | --- |
-| `1` | [PDL Person Enrichment](https://docs.peopledatalabs.com/docs/quickstart-person-enrichment-api) | `PDL_API_KEY` |
-| `2` | [CoreSignal Base Employee](https://docs.coresignal.com/api-introduction/apis-overview) | `CORESIGNAL_API_KEY` |
-
-Use only data you are authorized to process. Keep keys out of spreadsheets, scripts, and Git. Treat input files, output records, and reports as private.
-
-## 5. Run one live lookup
-
-Choose **one** command below. When prompted, select the matching number and press Enter. Paste your key at the hidden prompt and press Enter again. No characters appear while you type. If the key is already set in the environment, press Enter to use it.
-
-**PDL** — Select `1`. This example sets a dedicated output directory.
+Run this command in PowerShell to check the first valid profile. This may use an API credit.
 
 ```powershell
-.\run.bat run --input .\candidates.xlsx --provider pdl --output .\output_via_PDL_API --max-profiles 1 --no-open
+.\run.bat run --input .\candidates.xlsx --max-profiles 1
 ```
 
-**CoreSignal** — Select `2`. The destination is fixed at `Output_Via_CoreSignal_API`. Omit `--output`.
+1. Type **1** for PDL or **2** for CoreSignal and press Enter.
+2. Paste your API key and press Enter. The key stays hidden as you type.
 
-```powershell
-.\run.bat run --input .\candidates.xlsx --provider coresignal --max-profiles 1 --no-open
-```
-
-The terminal still asks for a selection when you pass `--provider`. It cancels if your selection differs. For a fully prompted run without a one-profile limit, use `.\run.bat`.
-
-## 6. Check the results
+## 5. Check the results
 
 Look for **Execution finished** and the output path. Open that folder in Explorer or VS Code.
 
@@ -95,24 +60,24 @@ Look for **Execution finished** and the output path. Open that folder in Explore
 | `run_summary.json` | Review totals for successful, unreachable, duplicate, and unprocessed rows. |
 | `unreachable_profiles.xlsx` | When generated, use `input_row`, `reason`, and `detail` to investigate unsuccessful rows. |
 
-For example, inspect the PDL summary and open the profiles folder with PowerShell.
+PDL uses `output` by default unless you selected or saved another folder. CoreSignal uses `Output_Via_CoreSignal_API`. For example, to inspect the default PDL results, run the following commands.
 
 ```powershell
-Get-Content .\output_via_PDL_API\run_summary.json
-Invoke-Item .\output_via_PDL_API\profiles
+Get-Content .\output\run_summary.json
+Invoke-Item .\output\profiles
 ```
 
 ### What a successful lookup confirms
 
 **An OK result means the provider returned a usable record.** The extractor does not independently verify the accuracy or freshness of the data. The `fetched_at` timestamp records when the extractor retrieved the profile. The provider may have collected the information much earlier.
 
-For important records, compare the name, current employer, title, and employment dates with a trusted recent source. To compare providers, put the same candidate in a one-row workbook and run both commands in step 5. Each provider may charge separately. Review disagreements before using the data.
+For important records, compare the name, current employer, title, and employment dates with a trusted recent source. To compare providers, put the same candidate in a one-row workbook and run the command in step 4 once for each provider. Each provider may charge separately. Review disagreements before using the data.
 
 This version does not automatically merge providers, score match confidence, report [PDL job verification dates](https://docs.peopledatalabs.com/docs/fields), or call the [CoreSignal Real-time Employee API](https://docs.coresignal.com/employee-data/real-time-employee-api). Repeating a lookup may return the same record.
 
-## 7. Process the full spreadsheet
+## 6. Process the full spreadsheet
 
-After checking the sample, run **one** of these commands. The extractor starts again from the first row, so the sample may cost another credit. Duplicate URLs are skipped within a run.
+After checking the sample, run **one** of these commands. You can replace `.\candidates.xlsx` with the path to another `.xlsx`, `.xlsm`, or `.csv` file. Quote paths containing spaces. The extractor starts again from the first row, so the sample may cost another credit. Duplicate URLs are skipped within a run.
 
 ```powershell
 # PDL
