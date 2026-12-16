@@ -1,86 +1,172 @@
-# LinkedIn Profile Extractor
+﻿# LinkedIn Profile Extractor
 
-Enrich LinkedIn profile URLs from an Excel or CSV spreadsheet using People Data Labs (PDL) Person Enrichment or the CoreSignal Base Employee API. Each matching record is saved as a profile JSON file. Choose the provider in the terminal before each run.
+Turn a spreadsheet of LinkedIn person URLs into one JSON file per matched profile. Each run uses **one provider** — People Data Labs (PDL) Person Enrichment or CoreSignal Base Employee. The extractor sends profile identifiers to that provider. You do not need a LinkedIn login.
 
-## Run the extractor
+This guide uses Windows PowerShell. For macOS or Linux, see [Other operating systems](#other-operating-systems). You can verify the setup offline before spending API credits.
 
-After setup, launch `.\run.bat` in PowerShell.
+## 1. Get the project
 
-1. Enter the path to the Excel file containing the LinkedIn URLs.
-2. Choose **1** for PDL or **2** for CoreSignal.
-3. Paste the selected provider's API key at the hidden prompt and press Enter.
-4. Open the output folder shown by the extractor. Matched profiles are in `profiles` and totals are in `run_summary.json`.
+Install [Python 3.13](https://www.python.org/downloads/windows/) or newer. The examples use 3.13. If you use a newer version, replace `-3.13` with its version below.
 
-CoreSignal writes to `Output_Via_CoreSignal_API`. PDL uses the selected or remembered output folder, defaulting to `output`.
+Choose one way to get the code.
 
-## 1. Open the GitHub project in VS Code on Windows
-
-1. Install Python 3.13, VS Code, and Microsoft's **Python** extension for VS Code. [Python for Windows](https://www.python.org/downloads/windows/) · [VS Code](https://code.visualstudio.com/download) · [Python extension](https://marketplace.visualstudio.com/items?itemName=ms-python.python)
-2. On the GitHub repository page, select **Code → Download ZIP**, then extract the ZIP. If you already use Git, you can clone the repository instead. [GitHub download guide](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives)
-3. In VS Code, select **File → Open Folder**. Choose the extracted or cloned folder containing `run.bat`, `pyproject.toml`, and `src`.
-4. Select **Terminal → New Terminal** and choose **PowerShell** from the terminal dropdown. Run `py -3.13 --version` to confirm Python 3.13 is available.
-
-## 2. Create the virtual environment and install the extractor
-
-Run these commands once per download, from the project folder:
+- **Download ZIP** — Open the [PDL and CoreSignal branch](https://github.com/avnish567/linkedin-profile-data-extractor--updated-code/tree/feature/pdl_coresignal_data_extractor), choose **Code → Download ZIP**, and extract it. Open PowerShell in the extracted folder containing `run.bat`, `pyproject.toml`, and `src`.
+- **Git** — With [Git](https://git-scm.com/downloads) installed, run these commands in the parent folder.
 
 ```powershell
+git clone --branch feature/pdl_coresignal_data_extractor https://github.com/avnish567/linkedin-profile-data-extractor--updated-code.git
+cd linkedin-profile-data-extractor--updated-code
+```
+
+If you already have this branch locally, open the project folder directly. In [VS Code](https://code.visualstudio.com/), use **File → Open Folder**, then **Terminal → New Terminal** and select PowerShell.
+
+## 2. Install and verify
+
+Run these commands from the project folder. The launcher uses the project's virtual environment directly, so activation is optional.
+
+```powershell
+py -3.13 --version
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .
+.\run.bat run --help
 ```
 
-Press **Ctrl+Shift+P**, run **Python: Select Interpreter**, and choose `.venv\Scripts\python.exe` from this project. If it isn’t listed, choose **Enter interpreter path** and browse to that file. The commands in this guide use the project interpreter directly, so activation is optional. [VS Code environment guide](https://code.visualstudio.com/docs/python/environments)
+You should see options including `--input`, `--provider`, and `--max-profiles`. On subsequent runs, start at step 4.
 
-## 3. Prepare your input spreadsheet
+## 3. Try one offline lookup
 
-Create your own **`candidates.xlsx`** beside `run.bat`. The private input workbook is excluded from GitHub. In cell **A1**, enter `LinkedIn URL`. Starting at **A2**, paste one real LinkedIn person profile URL per row, in the form `https://www.linkedin.com/in/profile-handle/`. Save the workbook. You can also use an existing `.xlsm` or `.csv` file by passing its path in the run command.
-
-## 4. Have your API key ready
-
-Use a PDL key with Person Enrichment access or a CoreSignal key with Base Employee access. The terminal asks for the selected key during extraction. If the matching environment variable is already set, press Enter to use it.
-
-## 5. Run one profile and open the JSON
-
-Test one candidate from `candidates.xlsx` in the same PowerShell window.
+This optional test creates a sample CSV and uses synthetic data. It makes no provider requests and needs no key. Use a fresh demo folder so the example does not overwrite existing results.
 
 ```powershell
-.\run.bat .\candidates.xlsx .\output_via_PDL_API --max-profiles 1 --no-open
+New-Item -ItemType Directory -Path .\output\demo -Force | Out-Null
+"LinkedIn URL", "https://www.linkedin.com/in/example-person/" | Set-Content .\output\demo\demo.csv -Encoding ascii
+.\run.bat run --input .\output\demo\demo.csv --output .\output\demo --fake --no-open
+Get-Content .\output\demo\profiles\example-person.json
 ```
 
-If the terminal shows **1 OK**, expand **output_via_PDL_API → profiles** in the VS Code Explorer and click the JSON file named after the profile handle. You can also open the results folder from PowerShell:
+Expect **1 OK, 0 Unreachable, 0 Not Processed**. This confirms spreadsheet reading and JSON writing. Only a live lookup can verify your API access.
+
+## 4. Prepare your candidates and key
+
+Create `candidates.xlsx` beside `run.bat`. The workbook is excluded from Git. You can also use an existing `.xlsx`, `.xlsm`, or `.csv` file. Quote paths containing spaces.
+
+| Cell | Enter |
+| --- | --- |
+| A1 | `LinkedIn URL` |
+| A2 | A real person URL such as `https://www.linkedin.com/in/profile-handle/` |
+| A3 onward | One additional person URL per row |
+
+Replace the example handle with a real one. Use person profiles under `/in/`. Company pages and search results are unsuitable. Save the file before running.
+
+Obtain a key with access to your chosen product and check your available credits.
+
+| Terminal choice | Product | Optional environment variable |
+| --- | --- | --- |
+| `1` | [PDL Person Enrichment](https://docs.peopledatalabs.com/docs/quickstart-person-enrichment-api) | `PDL_API_KEY` |
+| `2` | [CoreSignal Base Employee](https://docs.coresignal.com/api-introduction/apis-overview) | `CORESIGNAL_API_KEY` |
+
+Use only data you are authorized to process. Keep keys out of spreadsheets, scripts, and Git. Treat input files, output records, and reports as private.
+
+## 5. Run one live lookup
+
+Choose **one** command below. When prompted, select the matching number and press Enter. Paste your key at the hidden prompt and press Enter again. No characters appear while you type. If the key is already set in the environment, press Enter to use it.
+
+**PDL** — Select `1`. This example sets a dedicated output directory.
 
 ```powershell
+.\run.bat run --input .\candidates.xlsx --provider pdl --output .\output_via_PDL_API --max-profiles 1 --no-open
+```
+
+**CoreSignal** — Select `2`. The destination is fixed at `Output_Via_CoreSignal_API`. Omit `--output`.
+
+```powershell
+.\run.bat run --input .\candidates.xlsx --provider coresignal --max-profiles 1 --no-open
+```
+
+The terminal still asks for a selection when you pass `--provider`. It cancels if your selection differs. For a fully prompted run without a one-profile limit, use `.\run.bat`.
+
+## 6. Check the results
+
+Look for **Execution finished** and the output path. Open that folder in Explorer or VS Code.
+
+| File inside the output folder | What to check |
+| --- | --- |
+| `profiles/<handle>.json` | For each match, check `meta.source_url`, `meta.missing_fields`, and the returned `profile` fields. |
+| `run_summary.json` | Review totals for successful, unreachable, duplicate, and unprocessed rows. |
+| `unreachable_profiles.xlsx` | When generated, use `input_row`, `reason`, and `detail` to investigate unsuccessful rows. |
+
+For example, inspect the PDL summary and open the profiles folder with PowerShell.
+
+```powershell
+Get-Content .\output_via_PDL_API\run_summary.json
 Invoke-Item .\output_via_PDL_API\profiles
 ```
 
-For **0 OK**, check the terminal message and the `detail` column in `output_via_PDL_API\unreachable_profiles.xlsx` if that report was created. The run totals are in `output_via_PDL_API\run_summary.json`.
+### What a successful lookup confirms
 
-## 6. Run the full spreadsheet
+**An OK result means the provider returned a usable record.** The extractor does not independently verify the accuracy or freshness of the data. The `fetched_at` timestamp records when the extractor retrieved the profile. The provider may have collected the information much earlier.
+
+For important records, compare the name, current employer, title, and employment dates with a trusted recent source. To compare providers, put the same candidate in a one-row workbook and run both commands in step 5. Each provider may charge separately. Review disagreements before using the data.
+
+This version does not automatically merge providers, score match confidence, report [PDL job verification dates](https://docs.peopledatalabs.com/docs/fields), or call the [CoreSignal Real-time Employee API](https://docs.coresignal.com/employee-data/real-time-employee-api). Repeating a lookup may return the same record.
+
+## 7. Process the full spreadsheet
+
+After checking the sample, run **one** of these commands. The extractor starts again from the first row, so the sample may cost another credit. Duplicate URLs are skipped within a run.
 
 ```powershell
-.\run.bat .\candidates.xlsx .\output_via_PDL_API --no-open
+# PDL
+.\run.bat run --input .\candidates.xlsx --provider pdl --output .\output_via_PDL_API
 ```
 
-This starts at the beginning of the spreadsheet, including the profile used for the test. Each successful lookup can use a PDL credit. Running again in the same output folder replaces the JSON for each successful match. To keep both versions, pass a different output folder.
+```powershell
+# CoreSignal
+.\run.bat run --input .\candidates.xlsx --provider coresignal
+```
 
-The input supports .xlsx, .xlsm, and .csv files. A normal run deduplicates URLs and issues one enrichment lookup per unique profile within the requested limit. A 429 response can trigger one retry. Use --workers to control concurrency and --max-profiles to cap lookups. Workers share the same account limits.
+**Back up previous results before rerunning.** A new lookup can overwrite a matching JSON file or remove the previous file if that lookup fails. Avoid `--prune-stale` unless you intend to remove profiles absent from the current input. For PDL you can choose a new destination. For CoreSignal, copy the fixed output folder elsewhere first.
 
-## Output and provider responses
+## Desktop interface and saved paths
 
-- Matched profiles are written to `profiles/<slug>.json`. Name, headline, summary (About), location, work history, education, skills, certifications, languages, and contact fields are populated when returned. Field access depends on your PDL plan. Availability flags on the free plan are omitted from contact details.
-- The profile includes `job_title`, `city`, `state` (state, province, or region), and `country` when PDL supplies text values. If the full location is unavailable, the extractor combines the available location parts. The current role appears first in Experience with dates ending in `Present` when PDL identifies it.
-- PDL lookup misses are recorded as no_provider_match in unreachable_profiles.xlsx. The report distinguishes these misses from invalid URLs. run_summary.json includes counts for successful, unsuccessful, and unprocessed rows.
-- Access errors and exhausted credits stop the run. The client honors rate-limit reset headers for waits up to 60 seconds and stops if the wait is longer or the retry is also limited. Requests already in flight may finish.
+For the GUI, set the selected provider's key in the same PowerShell session before launching. This example prompts privately for PDL. For CoreSignal, replace `PDL_API_KEY` with `CORESIGNAL_API_KEY`.
 
-The provider documents its lookup behavior, field entitlements, and permitted uses. [Person Enrichment](https://docs.peopledatalabs.com/docs/quickstart-person-enrichment-api) · [Field bundles](https://docs.peopledatalabs.com/docs/person-data-field-bundles) · [Acceptable data use](https://privacy.peopledatalabs.com/policies?name=acceptable-data-use-policy)
+```powershell
+$env:PDL_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'API key' -AsSecureString)).Password
+.\run.bat gui
+```
 
-## GUI and saved paths
+Select the provider and input file, confirm the output folder, and start extraction. Close the PowerShell session when finished to discard the session variable.
 
-Run `.\run.bat gui` to open the desktop interface. Set PDL_API_KEY or CORESIGNAL_API_KEY in the environment before launching the GUI. The terminal workflow still accepts a hidden key at the prompt.
+The extractor can remember paths in `.run_state.json`. PDL defaults to `output` when no destination is supplied, remembered, or configured. Run `.\run.bat reset` to forget saved paths without deleting credentials or results.
 
-Run `.\run.bat reset` to forget input and output paths. This leaves credentials and existing results untouched. The extractor accepts API records only. Archived HTML reprocessing and browser login are no longer supported.
+## Manual troubleshooting
 
-## Offline tests
+These are suggested steps you can take if a run fails or returns unexpected results. Start with the terminal message and the `detail` column in `unreachable_profiles.xlsx` if the extractor created that report.
+
+| Symptom | What to do |
+| --- | --- |
+| `py` or Python 3.13 cannot be found | Check the installed Python version, reopen PowerShell, and use the matching launcher version in step 2. |
+| Missing virtual environment or module | Confirm the current folder contains `run.bat` and repeat step 2. |
+| No valid URLs | Check the header and use complete personal profile URLs. Confirm you saved the correct file. |
+| `0 OK` or `no_provider_match` | Read the report details. Check the URL and try the other provider if authorized. A lookup miss alone does not establish that the profile is gone. |
+| Provider access error or exhausted credits | Verify the selected product, key, and credit balance before retrying. |
+| Rate limit | Wait for the provider's reset window. Keep `--workers 1` and increase the delay with `--polite 3`. |
+| Output folder conflict | Keep PDL and CoreSignal results separate. Run `.\run.bat reset` if an old saved path causes the conflict. |
+
+## Other operating systems
+
+For macOS or Linux, use a terminal in the project folder with Python 3.13 or later. Use the Python module in place of the Windows batch launcher. This example runs one PDL lookup.
+
+```bash
+python3 --version
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+.venv/bin/python -m profile_extractor run --input candidates.xlsx --provider pdl --output output_via_PDL_API --max-profiles 1 --no-open
+```
+
+For CoreSignal, use `--provider coresignal` and omit `--output output_via_PDL_API`.
+
+## Offline tests for contributors
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
