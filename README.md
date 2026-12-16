@@ -75,21 +75,18 @@ For important records, compare the name, current employer, title, and employment
 
 This version does not automatically merge providers, score match confidence, report [PDL job verification dates](https://docs.peopledatalabs.com/docs/fields), or call the [CoreSignal Real-time Employee API](https://docs.coresignal.com/employee-data/real-time-employee-api). Repeating a lookup may return the same record.
 
-## 6. Process the full spreadsheet
+## 6. Look up all profiles
 
-After checking the sample, run **one** of these commands. You can replace `.\candidates.xlsx` with the path to another `.xlsx`, `.xlsm`, or `.csv` file. Quote paths containing spaces. The extractor starts again from the first row, so the sample may cost another credit. Duplicate URLs are skipped within a run.
-
-```powershell
-# PDL
-.\run.bat run --input .\candidates.xlsx --provider pdl --output .\output_via_PDL_API
-```
+Run this command in PowerShell to look up every unique, valid profile in the spreadsheet.
 
 ```powershell
-# CoreSignal
-.\run.bat run --input .\candidates.xlsx --provider coresignal
+.\run.bat run --input .\candidates.xlsx
 ```
 
-**Back up previous results before rerunning.** A new lookup can overwrite a matching JSON file or remove the previous file if that lookup fails. Avoid `--prune-stale` unless you intend to remove profiles absent from the current input. For PDL you can choose a new destination. For CoreSignal, copy the fixed output folder elsewhere first.
+1. Type **1** for PDL or **2** for CoreSignal and press Enter.
+2. Paste your API key and press Enter. The key stays hidden as you type.
+
+**Before you run** — Back up any results you want to keep. The extractor checks the profile from step 4 again, which may use another credit. A repeat lookup can overwrite or remove an existing JSON file.
 
 ## Desktop interface and saved paths
 
