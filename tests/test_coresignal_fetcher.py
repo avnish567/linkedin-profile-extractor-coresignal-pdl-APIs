@@ -67,7 +67,7 @@ def test_switching_providers_preserves_outputs(tmp_path, monkeypatch):
     monkeypatch.delenv("CORESIGNAL_API_KEY", raising=False)
     run("first", "--output", str(pdl_dir))
     original = snapshot(pdl_dir)
-    assert Path("profiles/first.json") in original
+    assert Path("profiles/first_PDL_API.json") in original
     assert Path("run_summary.json") in original
 
     monkeypatch.delenv("PDL_API_KEY")
@@ -76,12 +76,12 @@ def test_switching_providers_preserves_outputs(tmp_path, monkeypatch):
     assert snapshot(pdl_dir) == original
     assert json.loads(Path(".run_state.json").read_text())["last_output"] == str(pdl_dir)
     second = snapshot(core_dir)
-    assert Path("profiles/second.json") in second
+    assert Path("profiles/second_CoreSignal_API.json") in second
     assert Path("run_summary.json") in second
 
     monkeypatch.setenv("PDL_API_KEY", "pdl-test")
     run("third", "--provider", "pdl")
-    assert (pdl_dir / "profiles/third.json").is_file()
+    assert (pdl_dir / "profiles/third_PDL_API.json").is_file()
     assert snapshot(core_dir) == second
 
 

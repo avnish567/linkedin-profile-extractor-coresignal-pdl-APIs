@@ -84,6 +84,8 @@ def _atomic_write_text(target_path: Path, content: str) -> None:
         except PermissionError:
             timestamp = int(datetime.now(UTC).timestamp())
             fallback_path = parent / f"{target_path.stem}_{timestamp}{target_path.suffix}"
+            if target_path.stem.endswith(("_PDL_API", "_CoreSignal_API")):
+                fallback_path = parent / f"{timestamp}_{target_path.name}"
             logger.warning(
                 "Could not overwrite %s (file locked by another process). Writing to %s instead.",
                 target_path.name,

@@ -72,6 +72,8 @@ def _profile(record: dict) -> Profile:
 
 
 class CoreSignalFetcher:
+    profile_suffix = "_CoreSignal_API"
+
     def __init__(self, timeout_seconds: float = 30, *, api_key: str | None = None) -> None:
         self._key = (api_key if api_key is not None else os.environ.get("CORESIGNAL_API_KEY", "")).strip()
         if not self._key or not self._key.isascii() or not self._key.isprintable() or " " in self._key:

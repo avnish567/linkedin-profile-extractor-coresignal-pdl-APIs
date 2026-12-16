@@ -344,6 +344,7 @@ def run_pipeline(
     # Assign one canonical, collision-free filename per valid row. The same stem is
     # used for writing and for stale-file reconciliation.
     filename_stems: dict[int, str] = {}
+    suffix = getattr(fetcher, "profile_suffix", "")
     used_stems: set[str] = set()
     for r in valid_rows:
         stem = profile_filename_stem(r.slug or "", r.normalized or "")
@@ -353,10 +354,10 @@ def run_pipeline(
             logger.warning(
                 "Row %d: filename collision after sanitizing; saving as %s.json",
                 r.row_number,
-                stem,
+                stem + suffix,
             )
         used_stems.add(stem.lower())
-        filename_stems[r.row_number] = stem
+        filename_stems[r.row_number] = stem + suffix
 
     # --------------------------------------------------------------------------
     # 2. Record Malformed / Invalid URLs Immediately

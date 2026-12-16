@@ -114,7 +114,7 @@ def test_default_cli_mixed_outcomes(tmp_path, monkeypatch, pdl):
     )
     assert run_sheet(tmp_path, monkeypatch, 2) == 0
     assert len(requests) == 2
-    doc = json.loads(Path("out/profiles/person-0.json").read_text(encoding="utf-8"))
+    doc = json.loads(Path("out/profiles/person-0_PDL_API.json").read_text(encoding="utf-8"))
     assert doc["profile"]["name"] == "Example Person"
     assert doc["profile"]["about"] == "Builds tools"
     assert doc["profile"]["experience"][0]["company"] == "Example"
@@ -155,7 +155,7 @@ def test_account_failure_after_success(tmp_path, monkeypatch, pdl, code, reason)
     assert summary["ok_count"] == 1
     assert summary["not_processed_count"] == 1
     assert summary["unreachable_by_reason"] == {reason: 1}
-    doc = json.loads(Path("out/profiles/person-0.json").read_text())
+    doc = json.loads(Path("out/profiles/person-0_PDL_API.json").read_text())
     assert "headline" in doc["meta"]["missing_fields"]
 
 

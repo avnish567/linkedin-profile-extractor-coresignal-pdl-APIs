@@ -44,7 +44,7 @@ You should see options including `--input`, `--provider`, and `--max-profiles`. 
 Run this command in PowerShell to check the first valid profile. This may use an API credit.
 
 ```powershell
-.\run.bat run --input .\candidates.xlsx --max-profiles 1
+.\run.bat run --input .\candidates.xlsx --max-profiles 1 --no-open
 ```
 
 1. Type **1** for PDL or **2** for CoreSignal and press Enter.
@@ -52,11 +52,11 @@ Run this command in PowerShell to check the first valid profile. This may use an
 
 ## 5. Check the results
 
-Look for **Execution finished** and the output path. Open that folder in Explorer or VS Code.
+Look for **Execution finished** and the output path. The `--no-open` flag keeps File Explorer from opening automatically. Open the folder manually in Explorer or VS Code.
 
 | File inside the output folder | What to check |
 | --- | --- |
-| `profiles/<handle>.json` | For each match, check `meta.source_url`, `meta.missing_fields`, and the returned `profile` fields. |
+| `profiles/<handle>_PDL_API.json` or `profiles/<handle>_CoreSignal_API.json` | For each match, check `meta.source_url`, `meta.missing_fields`, and the returned `profile` fields. |
 | `run_summary.json` | Review totals for successful, unreachable, duplicate, and unprocessed rows. |
 | `unreachable_profiles.xlsx` | When generated, use `input_row`, `reason`, and `detail` to investigate unsuccessful rows. |
 
@@ -80,7 +80,7 @@ This version does not automatically merge providers, score match confidence, rep
 Run this command in PowerShell to look up every unique, valid profile in the spreadsheet.
 
 ```powershell
-.\run.bat run --input .\candidates.xlsx
+.\run.bat run --input .\candidates.xlsx --no-open
 ```
 
 1. Type **1** for PDL or **2** for CoreSignal and press Enter.
