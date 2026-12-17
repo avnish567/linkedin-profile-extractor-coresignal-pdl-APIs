@@ -10,7 +10,7 @@ Start with an Excel file of LinkedIn profile links. The extractor looks up each 
 
 ## 2. Download and set up the project
 
-1. Open the [project on GitHub](https://github.com/avnish567/linkedin-profile-data-extractor--updated-code/tree/feature/pdl_coresignal_data_extractor) and select **Code > Download ZIP**.
+1. Open the [project on GitHub](https://github.com/avnish567/linkedin-profile-extractor-coresignal-pdl-APIs/tree/feature/pdl_coresignal_data_extractor) and select **Code > Download ZIP**.
 2. Right-click the downloaded ZIP file and choose **Extract All**.
 3. Open the extracted folder that contains `run.bat`. Click the File Explorer address bar, type `powershell`, and press **Enter**.
 4. Check your Python version.
