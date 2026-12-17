@@ -10,7 +10,7 @@ Module Communications:
 ----------------------
 1. Utilized By:
    - `profile_extractor.parser`: Instantiates `ProfileDocument`, `Profile`, `Meta`,
-     `ExperienceItem`, `EducationItem`, `CertificationItem`, `ProjectItem`, `LanguageItem`, `OtherSection`.
+     `ExperienceItem`, `EducationItem`, `CertificationItem`, `ProjectItem`, `LanguageItem`.
    - `profile_extractor.fetcher.detection`: Returns `(Status, Reason | None)`.
    - `profile_extractor.fetcher.pdl_fetcher`: Returns `FetchResult`.
    - `profile_extractor.orchestrator`: Tracks `RunSummary`, `UnreachableRecord`, `Status`, `Reason`.
@@ -64,6 +64,7 @@ class Reason(StrEnum):
     PROVIDER_ACCESS = "provider_access"
     CREDITS_EXHAUSTED = "credits_exhausted"
     RATE_LIMITED = "rate_limited"
+    NETWORK_ERROR = "network_error"
     PROVIDER_ERROR = "provider_error"
 
 
@@ -119,6 +120,7 @@ class EducationItem(BaseModel):
     degree: str | None = None
     dates: str | None = None
     field_of_study: str | None = None
+    minors: list[str] | None = None
     institution_url: str | None = None
     description: str | None = None
     grade: str | None = None
@@ -184,7 +186,7 @@ class LanguageItem(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     name: str | None = None
-    proficiency: str | None = None
+    proficiency: str | int | None = None
     raw: str = ""
 
 
@@ -218,19 +220,6 @@ class ContactInfo(BaseModel):
     raw: str = ""
 
 
-class OtherSection(BaseModel):
-    """Unmapped or miscellaneous profile section captured from the DOM.
-
-    Captures auxiliary sections like 'Volunteering', 'Patents', 'Publications',
-    or 'Activity' without data loss.
-    """
-
-    model_config = ConfigDict(extra="ignore")
-
-    heading: str
-    text: str
-
-
 class TestScoreItem(BaseModel):
     """A score reported on a profile, including non-numeric values such as grades."""
 
@@ -252,6 +241,7 @@ class Profile(BaseModel):
     name: str | None = None
     headline: str | None = None
     job_title: str | None = None
+    last_known_job_title: str | None = None
     location: str | None = None
     city: str | None = None
     state: str | None = None
@@ -259,7 +249,10 @@ class Profile(BaseModel):
     about: str | None = None
     experience: list[ExperienceItem] | None = None
     education: list[EducationItem] | None = None
+    skills_description: str | None = None
     skills: list[str] | None = None
+    listed_skills: list[str] | None = None
+    inferred_skills_description: str | None = None
     inferred_skills: list[str] | None = None
     historical_skills: list[str] | None = None
     certifications: list[CertificationItem] | None = None
@@ -300,6 +293,12 @@ class Meta(BaseModel):
     )
     missing_fields: list[str] = Field(default_factory=list)
     api_type: str | None = None
+    job_verification_age_days: int | None = None
+    location_update_age_days: int | None = None
+    job_last_verified: str | None = None
+    job_last_changed: str | None = None
+    location_last_updated: str | None = None
+    likelihood: int | None = None
     provider_updated_at: str | None = None
     provider_collected_at: str | None = None
     parse_warnings: list[str] = Field(default_factory=list)
@@ -332,19 +331,28 @@ class ProfileDocument(BaseModel):
 
     meta: Meta
     profile: Profile = Field(default_factory=Profile)
-    other_sections: list[OtherSection] = Field(default_factory=list)
     raw_text: str | None = None
 
     def to_serializable_dict(self) -> dict[str, Any]:
         """Convert document to a dictionary adhering strictly to the contract.
 
-        Rule 1: If unreachable, 'profile' is {} and 'other_sections' is [].
+        Rule 1: If unreachable, 'profile' is {}.
         Rule 2: If ok, missing fields (None values) are stripped from 'profile'.
         Rule 3: Append raw_text only if provided.
         Rule 4: 'parse_warnings' is omitted from 'meta' when empty.
         """
         meta_dict = self.meta.model_dump()
-        for key in ("api_type", "provider_updated_at", "provider_collected_at"):
+        for key in (
+            "api_type",
+            "provider_updated_at",
+            "provider_collected_at",
+            "job_verification_age_days",
+            "location_update_age_days",
+            "job_last_verified",
+            "job_last_changed",
+            "location_last_updated",
+            "likelihood",
+        ):
             if meta_dict[key] is None:
                 meta_dict.pop(key)
         if not meta_dict.get("parse_warnings"):
@@ -355,7 +363,6 @@ class ProfileDocument(BaseModel):
             res: dict[str, Any] = {
                 "meta": meta_dict,
                 "profile": {},
-                "other_sections": [],
             }
             if self.raw_text is not None:
                 res["raw_text"] = self.raw_text
@@ -363,12 +370,11 @@ class ProfileDocument(BaseModel):
 
         # Normal profile serialization
         profile_data = self.profile.model_dump(exclude_none=True)
-        if self.meta.api_type == "coresignal_base":
+        if self.meta.api_type in {"coresignal_base", "pdl"}:
             profile_data = clean_base_profile(profile_data)
         res = {
             "meta": meta_dict,
             "profile": profile_data,
-            "other_sections": [section.model_dump() for section in self.other_sections],
         }
         if self.raw_text is not None:
             res["raw_text"] = self.raw_text

@@ -14,7 +14,6 @@ from profile_extractor.models import (
     ExperienceItem,
     FetchResult,
     Meta,
-    OtherSection,
     Profile,
     ProfileDocument,
     Reason,
@@ -61,9 +60,8 @@ class TestModels:
             ],
             skills=None,  # Missing field
         )
-        other_sections = [OtherSection(heading="Certifications", text="AWS Solutions Architect")]
 
-        doc = ProfileDocument(meta=meta, profile=profile, other_sections=other_sections)
+        doc = ProfileDocument(meta=meta, profile=profile)
         serialized = doc.to_serializable_dict()
 
         # Contract assertion: missing field 'skills' must be omitted from profile dict
@@ -72,7 +70,7 @@ class TestModels:
         assert serialized["profile"]["name"] == "Jane Doe"
         assert len(serialized["profile"]["experience"]) == 1
         assert serialized["profile"]["experience"][0]["raw"] != ""
-        assert serialized["other_sections"][0]["heading"] == "Certifications"
+        assert "other_sections" not in serialized
 
         # JSON round trip
         json_str = json.dumps(serialized)
@@ -108,7 +106,7 @@ class TestModels:
         assert "contact_info" not in serialized_no_ci["profile"]
 
     def test_unreachable_document_contract(self) -> None:
-        """Verify unreachable doc has empty profile dict and empty other_sections."""
+        """Verify unreachable doc has empty profile dict."""
         meta = Meta(
             source_url="https://www.linkedin.com/in/unknown-user/",
             slug="unknown-user",
@@ -120,14 +118,13 @@ class TestModels:
         doc = ProfileDocument(
             meta=meta,
             profile=Profile(name="Should not appear"),
-            other_sections=[OtherSection(heading="Extra", text="Data")],
         )
 
         serialized = doc.to_serializable_dict()
         assert serialized["meta"]["status"] == "unreachable"
         assert serialized["meta"]["reason"] == "not_found"
         assert serialized["profile"] == {}
-        assert serialized["other_sections"] == []
+        assert "other_sections" not in serialized
 
     def test_fetch_result_and_run_summary_serialization(self) -> None:
         """Verify FetchResult and RunSummary serialize without errors."""

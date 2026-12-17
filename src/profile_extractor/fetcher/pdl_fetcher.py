@@ -7,7 +7,7 @@ import ssl
 import sys
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException, HTTPSConnection
 from typing import Any
@@ -29,7 +29,7 @@ from profile_extractor.models import (
     Reason,
     Status,
 )
-from profile_extractor.urls import extract_slug
+from profile_extractor.urls import extract_slug, normalize_profile_url
 
 
 def _text(value: object) -> str | None:
@@ -68,6 +68,34 @@ def _dates(item: dict[str, Any], *, current: bool = False) -> str | None:
     return None
 
 
+def _recent(row: dict[str, Any]) -> tuple[str, str]:
+    # PDL uses ISO dates, sometimes with only year or month precision.
+    start = _text(row.get("start_date")) or ""
+    return start or _text(row.get("end_date")) or "", _text(row.get("end_date")) or ""
+
+
+def _distinct(items):
+    # Compare entire records so promotions and separate stints survive.
+    unique = {}
+    for item in items:
+        key = json.dumps(item, sort_keys=True) if isinstance(item, dict) else item.model_dump_json()
+        unique.setdefault(key, item)
+    return list(unique.values())
+
+
+def _skills(value: object) -> list[str]:
+    unique = {}
+    for skill in _strings(value):
+        unique.setdefault(skill.casefold(), skill)
+    return list(unique.values())
+
+
+def _proficiency(value: object) -> str | int | None:
+    if type(value) is int and 1 <= value <= 5:
+        return value
+    return _text(value)
+
+
 def _current_experience(
     rows: list[dict[str, Any]], company: str | None, title: str | None, start: str | None
 ) -> dict[str, Any] | None:
@@ -93,12 +121,14 @@ def _current_experience(
         elif company and row_company:
             matches.append(row)
     if primary:
-        return primary[0] if len(primary) == 1 else None
+        if len(primary) == 1 or (_recent(primary[0])[0] > _recent(primary[1])[0]):
+            return primary[0]
+        return None
     return matches[0] if len(matches) == 1 else None
 
 
 def _experience(data: dict[str, Any]) -> tuple[list[ExperienceItem], str | None]:
-    rows = _records(data.get("experience"))
+    rows = sorted(_distinct(_records(data.get("experience"))), key=_recent, reverse=True)
     company = _text(data.get("job_company_name"))
     title = _text(data.get("job_title"))
     start = _text(data.get("job_start_date"))
@@ -124,7 +154,7 @@ def _experience(data: dict[str, Any]) -> tuple[list[ExperienceItem], str | None]
         )
         if role.model_dump(exclude_defaults=True):
             experience.append(role)
-    return experience, title
+    return _distinct(experience), title
 
 
 def _profile(data: dict[str, Any]) -> Profile:
@@ -137,12 +167,15 @@ def _profile(data: dict[str, Any]) -> Profile:
     )
 
     education = []
-    for row in _records(data.get("education")):
-        qualifications = _strings(row.get("degrees")) + _strings(row.get("majors"))
+    for row in sorted(_records(data.get("education")), key=_recent, reverse=True):
+        qualifications = _strings(row.get("degrees"))
         grade = row.get("gpa")
         entry = EducationItem(
             school=_name(row.get("school")),
             degree=", ".join(qualifications) or None,
+            field_of_study=", ".join(_strings(row.get("majors"))) or None,
+            minors=_strings(row.get("minors")) or None,
+            description=_text(row.get("summary")),
             dates=_dates(row),
             grade=str(grade) if type(grade) in (float, int) else _text(grade),
         )
@@ -156,11 +189,11 @@ def _profile(data: dict[str, Any]) -> Profile:
             issue_date=_text(row.get("start_date")),
             expiration_date=_text(row.get("end_date")),
         )
-        for row in _records(data.get("certifications"))
+        for row in sorted(_records(data.get("certifications")), key=_recent, reverse=True)
         if (name := _text(row.get("name")))
     ]
     languages = [
-        LanguageItem(name=name, proficiency=_text(row.get("proficiency")))
+        LanguageItem(name=name, proficiency=_proficiency(row.get("proficiency")))
         for row in _records(data.get("languages"))
         if (name := _text(row.get("name")))
     ]
@@ -172,21 +205,86 @@ def _profile(data: dict[str, Any]) -> Profile:
     phone = _text(data.get("mobile_phone")) or next(iter(_strings(data.get("phone_numbers"))), None)
     contact = ContactInfo(email=email, phone=phone) if email or phone else None
     return Profile(
-        name=_text(data.get("full_name")),
+        name=_text(data.get("full_name"))
+        or " ".join(
+            part
+            for key in ("first_name", "middle_name", "last_name")
+            if (part := _text(data.get(key)))
+        )
+        or None,
         headline=_text(data.get("headline")),
         job_title=job_title,
         location=location or None,
         city=city,
         state=state,
         country=country,
-        about=_text(data.get("summary")),
         experience=experience or None,
-        education=education or None,
-        skills=_strings(data.get("skills")) or None,
-        certifications=certifications or None,
-        languages=languages or None,
+        education=_distinct(education) or None,
+        skills=_skills(data.get("skills")) or None,
+        certifications=_distinct(certifications) or None,
+        languages=_distinct(languages) or None,
         contact_info=contact,
     )
+
+
+def _metadata(url: str, data: dict[str, Any], likelihood: object) -> Meta:
+    meta = Meta(
+        source_url=url,
+        slug=extract_slug(url),
+        status=Status.OK,
+        api_type="pdl",
+        job_last_verified=_text(data.get("job_last_verified")),
+        job_last_changed=_text(data.get("job_last_changed")),
+        location_last_updated=_text(data.get("location_last_updated")),
+    )
+    if type(likelihood) is int and 1 <= likelihood <= 10:
+        meta.likelihood = likelihood
+        if likelihood < 6:
+            meta.parse_warnings.append("Low PDL match likelihood. Verify the candidate.")
+    links = [data.get("linkedin_url")] + [r.get("url") for r in _records(data.get("profiles"))]
+    returned = {
+        link.casefold()
+        for value in links
+        if isinstance(value, str) and (link := normalize_profile_url(value))
+    }
+    if returned and (normalize_profile_url(url) or url).casefold() not in returned:
+        meta.parse_warnings.append("PDL returned a different LinkedIn URL. Verify the candidate.")
+    today = datetime.now(UTC).date()
+    meta.job_verification_age_days = _age_days(meta.job_last_verified, today)
+    meta.location_update_age_days = _age_days(meta.location_last_updated, today)
+    if _stale(meta.job_verification_age_days):
+        meta.parse_warnings.append(
+            "PDL last verified employment more than 90 days ago. Confirm the current role."
+        )
+    if _stale(meta.location_update_age_days):
+        meta.parse_warnings.append("PDL last updated the location more than 90 days ago.")
+    return meta
+
+
+def _age_days(stamp: str | None, today: date) -> int | None:
+    if not stamp:
+        return None
+    try:
+        age = (today - date.fromisoformat(stamp[:10])).days
+    except ValueError:
+        return None
+    return age if age >= 0 else None
+
+
+def _stale(age: int | None) -> bool:
+    return age is not None and age > 90
+
+
+def _qualify_employment(profile: Profile, meta: Meta) -> None:
+    if not _stale(meta.job_verification_age_days):
+        return
+    profile.last_known_job_title = profile.job_title
+    profile.job_title = None
+    for role in profile.experience or []:
+        if role.dates and role.dates.endswith("Present"):
+            role.dates = role.dates.removesuffix("Present") + (
+                f"Last verified {meta.job_last_verified} (current status unknown)"
+            )
 
 
 def _retry_delay(headers: dict[str, str]) -> float:
@@ -290,8 +388,10 @@ class PDLFetcher:
                 profile = _profile(data)
                 if not profile.model_dump(exclude_none=True):
                     return failed(Reason.PROVIDER_ERROR, "PDL returned no usable profile fields.")
+                meta = _metadata(url, data, envelope.get("likelihood"))
+                _qualify_employment(profile, meta)
                 document = ProfileDocument(
-                    meta=Meta(source_url=url, slug=extract_slug(url), status=Status.OK),
+                    meta=meta,
                     profile=profile,
                 )
                 return FetchResult(url=url, status=Status.OK, document=document)

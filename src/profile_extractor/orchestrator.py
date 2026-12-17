@@ -93,7 +93,7 @@ def _recalculate_missing_fields(doc: Any, important_fields: list[str]) -> None:
     profile_data = doc.profile.model_dump(exclude_none=True)
     missing: list[str] = []
     for key in important_fields:
-        if key == "about" and getattr(doc.meta, "api_type", None) == "coresignal_base":
+        if key == "about" and getattr(doc.meta, "api_type", None) in {"coresignal_base", "pdl"}:
             continue
         value = profile_data.get(key)
         if value is None or (isinstance(value, list) and not value):
@@ -175,9 +175,13 @@ def _process_candidate_batch(
                         )
 
                 else:
-                    _remove_stale_unreachable_json(
+                    retained = _remove_stale_unreachable_json(
                         profiles_dir, filename_stems.get(row.row_number) or slug
                     )
+                    detail = fetch_res.detail
+                    if retained and getattr(fetcher, "profile_suffix", "") == "_CoreSignal_API":
+                        note = "Previous successful JSON retained (not refreshed)."
+                        detail = f"{detail} {note}" if detail else note
                     reason = fetch_res.reason or Reason.UNEXPECTED_ERROR
                     res.unreachable_count += 1
                     res.unreachable_by_reason[reason.value] = (
@@ -189,7 +193,7 @@ def _process_candidate_batch(
                             url_as_given=row.raw,
                             slug=slug,
                             reason=reason,
-                            detail=fetch_res.detail,
+                            detail=detail,
                         )
                     )
                     logger.info("%sRow %d: unreachable (%s)", prefix, row.row_number, reason.value)
@@ -262,19 +266,23 @@ def _process_candidate_batch(
     return res
 
 
-def _remove_stale_unreachable_json(profiles_dir: Path, stem: str | None) -> None:
-    """Remove an existing <slug>.json file if it is a stale unreachable stub from an older run."""
+def _remove_stale_unreachable_json(profiles_dir: Path, stem: str | None) -> bool:
+    """Remove obsolete failure stubs and report whether a successful JSON remains."""
     if not stem:
-        return
+        return False
     candidate_path = profiles_dir / f"{stem}.json"
     if not candidate_path.is_file():
-        return
+        return False
     try:
         payload = json.loads(candidate_path.read_text(encoding="utf-8"))
-        if isinstance(payload, dict) and payload.get("meta", {}).get("status") == "unreachable":
+        status = payload.get("meta", {}).get("status")
+        if status == "ok":
+            return True
+        if status == "unreachable":
             candidate_path.unlink(missing_ok=True)
     except Exception:
         pass
+    return False
 
 
 def run_pipeline(

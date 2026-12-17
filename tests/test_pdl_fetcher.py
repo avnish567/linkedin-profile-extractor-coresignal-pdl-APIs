@@ -3,6 +3,7 @@
 import json
 import ssl
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -114,9 +115,11 @@ def test_default_cli_mixed_outcomes(tmp_path, monkeypatch, pdl):
     )
     assert run_sheet(tmp_path, monkeypatch, 2) == 0
     assert len(requests) == 2
-    doc = json.loads(Path("output_via_PDL_API/profiles/person-0_PDL_API.json").read_text(encoding="utf-8"))
+    doc = json.loads(
+        Path("output_via_PDL_API/profiles/person-0_PDL_API.json").read_text(encoding="utf-8")
+    )
     assert doc["profile"]["name"] == "Example Person"
-    assert doc["profile"]["about"] == "Builds tools"
+    assert "about" not in doc["profile"]
     assert doc["profile"]["experience"][0]["company"] == "Example"
     assert doc["profile"]["experience"][0]["dates"] == "2021 - Present"
     assert doc["profile"]["job_title"] == "Engineer"
@@ -124,7 +127,8 @@ def test_default_cli_mixed_outcomes(tmp_path, monkeypatch, pdl):
     assert doc["profile"]["city"] == "Paris"
     assert doc["profile"]["state"] == "Île-de-France"
     assert doc["profile"]["country"] == "France"
-    assert doc["profile"]["education"][0]["degree"] == "BS, Physics"
+    assert doc["profile"]["education"][0]["degree"] == "BS"
+    assert doc["profile"]["education"][0]["field_of_study"] == "Physics"
     assert doc["profile"]["certifications"][0]["issuer"] == "Example"
     assert doc["profile"]["languages"][0]["name"] == "French"
     assert "contact_info" not in doc["profile"]
@@ -364,3 +368,104 @@ def test_pdl_fixed_output(tmp_path, monkeypatch, pdl, custom):
         assert code == 0
         assert Path("output_via_PDL_API/profiles/sample_PDL_API.json").is_file()
         assert Path("output_via_PDL_API/run_summary.json").is_file()
+
+
+def test_pdl_detailed_history_and_metadata(pdl):
+    responses, requests = pdl
+    old = {"company": "A", "title": "Intern", "start_date": "2018", "end_date": "2019"}
+    job = {"company": "A", "title": "Lead", "start_date": "2023", "is_primary": True}
+    cert = {"name": "Safety", "organization": "B", "start_date": "2021", "end_date": "2024"}
+    data = {
+        "first_name": "Jane",
+        "last_name": "Doe",
+        "linkedin_url": "linkedin.com/in/JANE",
+        "experience": [old, job, old, job, dict(old, title="Engineer", start_date="2019")],
+        "skills": ["C", "c", " C++ ", "C#", False],
+        "education": [
+            {"school": "A", "start_date": "2014"},
+            {
+                "school": "B",
+                "start_date": "2018",
+                "minors": ["Math"],
+                "summary": "Thesis",
+                "gpa": 3.6,
+            },
+        ],
+        "certifications": [cert, cert, dict(cert, start_date="2024", end_date="2027")],
+        "languages": [
+            {"name": "English", "proficiency": 5},
+            {"name": "Hindi", "proficiency": True},
+        ],
+        "job_last_verified": "2010-01-01",
+        "location_last_updated": "2011-02-03",
+        "job_last_changed": "2009-01-01",
+        "work_email": "a@example.org",
+    }
+    responses.append((200, {}, json.dumps({"status": 200, "data": data, "likelihood": 9}).encode()))
+    doc = PDLFetcher().fetch("https://www.linkedin.com/in/jane/").document.to_serializable_dict()
+    assert len(requests) == 1
+    profile, meta = doc["profile"], doc["meta"]
+    assert profile["name"] == "Jane Doe"
+    assert profile["last_known_job_title"] == "Lead"
+    assert "job_title" not in profile
+    assert [r["title"] for r in profile["experience"]] == ["Lead", "Engineer", "Intern"]
+    assert profile["skills"] == ["C", "C++", "C#"]
+    assert profile["education"][0] == {
+        "school": "B",
+        "dates": "From 2018",
+        "minors": ["Math"],
+        "description": "Thesis",
+        "grade": "3.6",
+    }
+    assert [c["issue_date"] for c in profile["certifications"]] == ["2024", "2021"]
+    assert profile["languages"] == [{"name": "English", "proficiency": 5}, {"name": "Hindi"}]
+    assert profile["contact_info"] == {"email": "a@example.org"}
+    assert '"raw"' not in json.dumps(doc)
+    assert meta["likelihood"] == 9
+    assert meta["job_last_changed"] == "2009-01-01"
+    assert len(meta["parse_warnings"]) == 2
+    assert all("90" in warning for warning in meta["parse_warnings"])
+
+
+def test_pdl_match_warnings():
+    meta = pdl_fetcher._metadata(
+        "https://www.linkedin.com/in/jane/", {"linkedin_url": "linkedin.com/in/other"}, 4
+    )
+    assert len(meta.parse_warnings) == 2
+    assert meta.likelihood == 4
+
+
+@pytest.mark.parametrize("days", [0, 90, 91])
+def test_pdl_verification_age(pdl, days):
+    today = datetime.now(UTC).date()
+    stamp = (today - timedelta(days=days)).isoformat()
+    pdl[0].append(
+        response(
+            {
+                "job_title": "Engineer",
+                "job_start_date": "2020",
+                "job_last_verified": stamp,
+                "location_last_updated": (today - timedelta(days=100)).isoformat(),
+                "experience": [{"title": "Intern", "end_date": "2019"}],
+            }
+        )
+    )
+    doc = PDLFetcher().fetch("https://www.linkedin.com/in/a/").document.to_serializable_dict()
+    meta, profile = doc["meta"], doc["profile"]
+    assert meta["job_verification_age_days"] == days
+    assert meta["location_update_age_days"] == 100
+    assert len(meta["parse_warnings"]) == (2 if days > 90 else 1)
+    current, past = profile["experience"]
+    assert past["dates"] == "Until 2019"
+    if days > 90:
+        assert "job_title" not in profile
+        assert profile["last_known_job_title"] == "Engineer"
+        assert stamp in current["dates"] and "Present" not in current["dates"]
+    else:
+        assert profile["job_title"] == "Engineer"
+        assert current["dates"] == "2020 - Present"
+
+
+@pytest.mark.parametrize("stamp", [None, "invalid", "2999-01-01"])
+def test_pdl_unknown_age(stamp):
+    assert pdl_fetcher._age_days(stamp, datetime.now(UTC).date()) is None

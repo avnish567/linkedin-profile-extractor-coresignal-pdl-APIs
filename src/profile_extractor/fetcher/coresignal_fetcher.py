@@ -2,13 +2,16 @@
 
 import json
 import os
+import socket
 import ssl
 import sys
 import threading
-from http.client import HTTPException, HTTPSConnection
+from http.client import HTTPException, HTTPSConnection, IncompleteRead
 from urllib.parse import quote
 
+from profile_extractor.fetcher.coresignal_skills import enrich_skills
 from profile_extractor.fetcher.pdl_fetcher import ProviderRunStopped
+from profile_extractor.logging_setup import get_logger
 from profile_extractor.models import (
     PROVIDER_STOP_REASONS,
     CertificationItem,
@@ -271,7 +274,7 @@ def _profile(record: dict, *, warnings: list[str] | None = None) -> Profile:
         for row in rows("test_scores")
         if _text(row, "title", "name", "test_name", "score", "value")
     )
-    return Profile(
+    profile = Profile(
         test_scores=scores,
         name=_text(record, "full_name"),
         headline=_text(record, "headline"),
@@ -287,6 +290,29 @@ def _profile(record: dict, *, warnings: list[str] | None = None) -> Profile:
         certifications=certificates,
         languages=_distinct(spoken),
     )
+    enrich_skills(profile)
+    return profile
+
+
+_RETRY_DELAYS = (2, 4, 8)
+_TRANSIENT_HTTP = {408, 500, 502, 503, 504}
+
+
+def _connection_detail(exc: OSError | HTTPException) -> str:
+    # Never log response fragments, request headers or arbitrary exception text.
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        problem = "TLS certificate verification failed"
+    elif isinstance(exc, socket.gaierror):
+        problem = "DNS lookup failed"
+    elif isinstance(exc, TimeoutError):
+        problem = "HTTPS request timed out"
+    elif isinstance(exc, IncompleteRead):
+        problem = "incomplete HTTPS response"
+    else:
+        problem = "HTTPS connection failed"
+    code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
+    label = type(exc).__name__
+    return f"{problem} ({label}, code {code})" if code is not None else f"{problem} ({label})"
 
 
 class CoreSignalFetcher:
@@ -336,8 +362,38 @@ class CoreSignalFetcher:
         if self._stopped.is_set():
             raise ProviderRunStopped
         slug = extract_slug(url)
+        for attempt in range(1, len(_RETRY_DELAYS) + 2):
+            try:
+                status, body = self._request(url)
+            except (OSError, HTTPException) as exc:
+                problem = _connection_detail(exc)
+                retryable = isinstance(exc, (OSError, IncompleteRead)) and not isinstance(
+                    exc, (ssl.SSLCertVerificationError, PermissionError)
+                )
+                if not retryable or attempt > len(_RETRY_DELAYS):
+                    suffix = "attempt" if attempt == 1 else "attempts"
+                    detail = f"CoreSignal {problem} after {attempt} {suffix}."
+                    get_logger().warning("%s", detail)
+                    return FetchResult(
+                        url=url,
+                        status=Status.UNREACHABLE,
+                        reason=Reason.TIMEOUT
+                        if isinstance(exc, TimeoutError)
+                        else Reason.NETWORK_ERROR,
+                        detail=detail,
+                    )
+            else:
+                if status not in _TRANSIENT_HTTP or attempt > len(_RETRY_DELAYS):
+                    break
+                problem = f"HTTP {status}"
+            delay = _RETRY_DELAYS[attempt - 1]
+            get_logger().warning(
+                "CoreSignal %s. Retry %d of %d in %ds.", problem, attempt, len(_RETRY_DELAYS), delay
+            )
+            if self._stopped.wait(delay):
+                raise ProviderRunStopped
+
         try:
-            status, body = self._request(url)
             if status == 200:
                 record = json.loads(body)
                 if not isinstance(record, dict):
@@ -385,13 +441,9 @@ class CoreSignalFetcher:
                     ),
                     429: (Reason.RATE_LIMITED, "CoreSignal rate limit reached."),
                 }.get(status, (Reason.PROVIDER_ERROR, f"CoreSignal returned HTTP {status}."))
-        except TimeoutError:
-            reason, detail = Reason.TIMEOUT, "CoreSignal request timed out."
-        except (OSError, HTTPException):
-            reason, detail = (
-                Reason.PROVIDER_ERROR,
-                "Could not complete the CoreSignal HTTPS request.",
-            )
+            if status in _TRANSIENT_HTTP:
+                detail = f"CoreSignal HTTP {status} after {attempt} attempts."
+                get_logger().warning("%s", detail)
         except (ValueError, TypeError):
             reason, detail = (
                 Reason.PROVIDER_ERROR,

@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -46,8 +46,11 @@ def test_collect_request(monkeypatch):
 def test_provider_errors(monkeypatch, status, reason):
     monkeypatch.setenv("CORESIGNAL_API_KEY", "test")
     client = core.CoreSignalFetcher()
+    wait = MagicMock(return_value=False)
+    monkeypatch.setattr(client._stopped, "wait", wait)
     monkeypatch.setattr(client, "_request", lambda slug: (status, b"{}"))
     assert client.fetch("https://www.linkedin.com/in/example/").reason == reason
+    assert wait.call_count == (3 if status == 500 else 0)
 
 
 def test_switching_providers_preserves_outputs(tmp_path, monkeypatch):
@@ -261,7 +264,10 @@ def test_base_filters_deleted_entries_before_ordering_and_mapping(monkeypatch):
     assert profile["projects"][0]["skills"] == ["SQL"]
     assert "certifications" not in profile
     assert profile["languages"][0]["name"] == "English"
-    assert profile["skills"] == ["Python"]
+    assert "skill_evidence" not in profile
+    assert "skills_description" in profile and "inferred_skills_description" in profile
+    assert profile["listed_skills"] == ["Python"]
+    assert profile["skills"] == ["Python", "SQL"]
 
 
 def test_base_does_not_reuse_deleted_job_title():
@@ -300,7 +306,8 @@ def test_base_omits_about_and_keeps_listed_skills_and_language_order():
         warnings=warnings,
     )
     assert profile.about is None
-    assert profile.skills == ["C++", "SQL"]
+    assert profile.listed_skills == ["C++", "SQL"]
+    assert profile.skills == ["C++", "SQL", "Separate"]
     assert profile.projects[0].skills == ["Separate"]
     assert [(v.name, v.proficiency) for v in profile.languages] == [
         ("English", "Professional"),
@@ -404,3 +411,108 @@ def test_base_clean_fields_without_changing_source(monkeypatch):
     assert len(profile["experience"]) == 1
     assert "raw_data" not in result.model_dump()["document"]
     assert "raw_data" not in doc
+
+
+def test_skill_descriptions_and_recency():
+    profile = core._profile(
+        {
+            "headline": "Analytics with Tableau",
+            "education": [{"institution": "School", "description": "Tableau and Kotlin"}],
+            "experience": [
+                {"description": "Amazon Web Services, AWS and C++", "date_to": "June 2019"},
+                {"title": "Developer", "description": "Python and PYTHON", "is_current": 1},
+                {"deleted": 1, "description": "Rust"},
+            ],
+            "projects": [{"title": "PowerBI", "date_to": "2025-05"}],
+            "certifications": [{"name": "Docker", "date_from": "2022"}],
+            "historical_skills": ["Golang"],
+            "inferred_skills": ["across", "Developer", "AWS", "amazon web services", "SQL"],
+        }
+    )
+    assert profile.skills[:2] == ["Python", "Power BI"]
+    assert set(profile.skills) == {"Python", "Power BI", "Docker", "AWS", "C++", "Tableau"}
+    assert profile.inferred_skills == ["AWS", "SQL"]
+    assert profile.historical_skills == ["Golang"]
+    result = profile.model_dump(exclude_none=True)
+    assert "skill_evidence" not in result
+    assert result["skills_description"].startswith("Skills identified")
+    assert "inferred by CoreSignal" in result["inferred_skills_description"]
+
+
+def test_skills_preserve_boundaries_and_provider_provenance():
+    profile = core._profile(
+        {
+            "experience": [{"description": "JavaScript, C#, C++, PostgreSQL and .NET Framework"}],
+            "inferred_skills": ["C", "Java", "SQL"],
+        }
+    )
+    assert profile.skills == ["JavaScript", "C#", "C++", "PostgreSQL", ".NET Framework"]
+    assert profile.listed_skills is None
+    assert profile.inferred_skills == ["C", "Java", "SQL"]
+
+
+def test_skill_descriptions_only_accompany_populated_lists():
+    inferred = core._profile({"inferred_skills": ["Python"]}).model_dump(exclude_none=True)
+    assert "skills_description" not in inferred
+    assert "inferred_skills_description" in inferred
+    listed = core._profile({"skills": ["Python"]}).model_dump(exclude_none=True)
+    assert "skills_description" in listed
+    assert "inferred_skills_description" not in listed
+
+
+def test_retry_temporary_errors_then_succeed(monkeypatch):
+    client = core.CoreSignalFetcher(api_key="test")
+    request = MagicMock(
+        side_effect=[
+            ConnectionResetError(),
+            TimeoutError(),
+            (503, b""),
+            (200, b'{"full_name":"Sample"}'),
+        ]
+    )
+    wait = MagicMock(return_value=False)
+    monkeypatch.setattr(client, "_request", request)
+    monkeypatch.setattr(client._stopped, "wait", wait)
+    result = client.fetch("https://www.linkedin.com/in/example/")
+    assert result.document.profile.name == "Sample"
+    assert wait.call_args_list == [call(2), call(4), call(8)]
+
+
+def test_no_retry_bad_certificate(monkeypatch):
+    client = core.CoreSignalFetcher(api_key="test")
+    request = MagicMock(side_effect=core.ssl.SSLCertVerificationError("private"))
+    monkeypatch.setattr(client, "_request", request)
+    result = client.fetch("https://www.linkedin.com/in/example/")
+    assert result.reason == Reason.NETWORK_ERROR
+    assert "certificate" in result.detail and "private" not in result.detail
+    request.assert_called_once()
+
+
+def test_failed_refresh_keeps_previous_profile(tmp_path, monkeypatch):
+    from openpyxl import load_workbook
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CORESIGNAL_API_KEY", "test")
+    monkeypatch.setattr(cli, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr("builtins.input", lambda prompt: "2")
+    Path("input.csv").write_text("LinkedIn URL\nhttps://www.linkedin.com/in/example/\n")
+    args = ["run", "--input", "input.csv", "--provider", "coresignal", "--no-open"]
+    request = MagicMock(return_value=(200, b'{"full_name":"Sample"}'))
+    monkeypatch.setattr(core.CoreSignalFetcher, "_request", request)
+    assert cli.main(args) == 0
+    folder = Path(core.OUTPUT_DIR)
+    file = folder / "profiles/example_CoreSignal_API.json"
+    previous = file.read_bytes()
+    request.side_effect = ConnectionResetError(10054, "private")
+    monkeypatch.setattr(core, "_RETRY_DELAYS", (0, 0, 0))
+    cli.main(args)
+    assert request.call_count == 5
+    assert file.read_bytes() == previous
+    summary = json.loads((folder / "run_summary.json").read_bytes())
+    assert summary["unreachable_by_reason"] == {"network_error": 1}
+    assert summary["genuinely_missing_count"] == summary["ok_count"] == 0
+    book = load_workbook(folder / "unreachable_profiles.xlsx")
+    detail = book.active["E2"].value
+    book.close()
+    assert "10054" in detail and "private" not in detail
+    assert "4 attempts" in detail and "retained" in detail

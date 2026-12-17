@@ -33,7 +33,6 @@ def _make_sample_doc(slug: str, name: str) -> ProfileDocument:
             missing_fields=[],
         ),
         profile=Profile(name=name, headline="Software Engineer", location="München, Deutschland"),
-        other_sections=[],
     )
 
 
