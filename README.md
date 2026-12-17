@@ -1,6 +1,6 @@
 # LinkedIn Profile Extractor
 
-Turn a spreadsheet of LinkedIn person URLs into one JSON file per matched profile. Each run uses **one provider** — People Data Labs (PDL) Person Enrichment or CoreSignal Base Employee. The extractor sends profile identifiers to that provider. You do not need a LinkedIn login.
+Turn a spreadsheet of LinkedIn person URLs into one JSON file per matched profile. Each run uses **one provider** — People Data Labs (PDL) Person Enrichment or CoreSignal. The extractor sends profile identifiers to that provider. You do not need a LinkedIn login.
 
 This guide uses Windows PowerShell. For macOS or Linux, see [Other operating systems](#other-operating-systems).
 
@@ -35,9 +35,15 @@ You should see options including `--input`, `--provider`, and `--max-profiles`. 
 
 ## 3. Prepare your spreadsheet and API key
 
+### Create your API accounts
+
+1. Create an account with [People Data Labs (PDL)](https://www.peopledatalabs.com/signup) or [CoreSignal](https://dashboard.coresignal.com/sign-up). If you plan to use both providers, create an account with each.
+2. Get your API key from each provider's dashboard. Keep it private and out of the spreadsheet.
+
+### Prepare your spreadsheet
+
 1. Create `candidates.xlsx` in the same folder as `run.bat`.
 2. Type `LinkedIn URL` in cell **A1**. Starting in **A2**, paste one LinkedIn profile URL per row and save the file. Use links like `https://www.linkedin.com/in/profile-handle/`.
-3. Have your [PDL Person Enrichment](https://docs.peopledatalabs.com/docs/quickstart-person-enrichment-api) or [CoreSignal Base Employee](https://docs.coresignal.com/api-introduction/apis-overview) API key ready. Keep it out of the spreadsheet.
 
 ## 4. Look up one profile
 
@@ -48,7 +54,7 @@ Run this command in PowerShell to check the first valid profile. This may use an
 ```
 
 1. Type **1** for PDL or **2** for CoreSignal and press Enter.
-2. Paste your API key and press Enter. The key stays hidden as you type.
+2. If prompted, paste your API key and press Enter. The key stays hidden. On Windows, the terminal saves it in Windows Credential Manager for future runs.
 
 ## 5. Check the results
 
@@ -73,7 +79,7 @@ Invoke-Item .\output\profiles
 
 For important records, compare the name, current employer, title, and employment dates with a trusted recent source. To compare providers, put the same candidate in a one-row workbook and run the command in step 4 once for each provider. Each provider may charge separately. Review disagreements before using the data.
 
-This version does not automatically merge providers, score match confidence, report [PDL job verification dates](https://docs.peopledatalabs.com/docs/fields), or call the [CoreSignal Real-time Employee API](https://docs.coresignal.com/employee-data/real-time-employee-api). Repeating a lookup may return the same record.
+This version does not automatically merge providers, score match confidence, or report [PDL job verification dates](https://docs.peopledatalabs.com/docs/fields). Repeating a lookup may return the same record.
 
 ## 6. Look up all profiles
 
@@ -84,9 +90,31 @@ Run this command in PowerShell to look up every unique, valid profile in the spr
 ```
 
 1. Type **1** for PDL or **2** for CoreSignal and press Enter.
-2. Paste your API key and press Enter. The key stays hidden as you type.
+2. The Windows terminal reuses your saved key for that provider. If prompted, paste your key and press Enter.
 
 **Before you run** — Back up any results you want to keep. The extractor checks the profile from step 4 again, which may use another credit. A repeat lookup can overwrite or remove an existing JSON file.
+
+## Manage saved API keys on Windows
+
+The terminal stores PDL and CoreSignal keys separately for your Windows account on this computer. They persist across restarts. Only save keys on a trusted Windows account. The extractor keeps them out of the project files.
+
+**Save or replace a key**
+
+```powershell
+.\run.bat update-key
+```
+
+Choose `1` for PDL or `2` for CoreSignal. Paste the new key at the hidden prompt and press Enter. The next lookup verifies provider access.
+
+**Remove a saved key**
+
+```powershell
+.\run.bat remove-key
+```
+
+Choose the provider whose key you want to remove. This immediately deletes its local saved key. The other provider's key and any environment variables remain unchanged. To revoke a key, use the provider's dashboard.
+
+Interactive Windows runs use a saved key first. If none is saved and `PDL_API_KEY` or `CORESIGNAL_API_KEY` is set, press Enter at the key prompt to use that variable for this run without saving it. The GUI and noninteractive runs still use environment variables. If Windows blocks credential storage, the terminal warns you and uses the pasted key for that run only.
 
 ## Manual troubleshooting
 

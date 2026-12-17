@@ -93,6 +93,8 @@ def _recalculate_missing_fields(doc: Any, important_fields: list[str]) -> None:
     profile_data = doc.profile.model_dump(exclude_none=True)
     missing: list[str] = []
     for key in important_fields:
+        if key == "about" and getattr(doc.meta, "api_type", None) == "coresignal_base":
+            continue
         value = profile_data.get(key)
         if value is None or (isinstance(value, list) and not value):
             missing.append(key)

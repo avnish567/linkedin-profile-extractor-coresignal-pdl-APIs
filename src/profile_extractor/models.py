@@ -95,6 +95,8 @@ class ExperienceItem(BaseModel):
     dates: str | None = None
     location: str | None = None
     description: str | None = None
+    company_url: str | None = None
+    duration: str | None = None
     skills_preview: str | None = None
     raw: str = ""
 
@@ -116,6 +118,9 @@ class EducationItem(BaseModel):
     school: str | None = None
     degree: str | None = None
     dates: str | None = None
+    field_of_study: str | None = None
+    institution_url: str | None = None
+    description: str | None = None
     grade: str | None = None
     activities: str | None = None
     raw: str = ""
@@ -226,6 +231,15 @@ class OtherSection(BaseModel):
     text: str
 
 
+class TestScoreItem(BaseModel):
+    """A score reported on a profile, including non-numeric values such as grades."""
+
+    title: str | None = None
+    score: str | None = None
+    date: str | None = None
+    description: str | None = None
+
+
 class Profile(BaseModel):
     """Core professional attributes extracted from a candidate's profile.
 
@@ -246,9 +260,12 @@ class Profile(BaseModel):
     experience: list[ExperienceItem] | None = None
     education: list[EducationItem] | None = None
     skills: list[str] | None = None
+    inferred_skills: list[str] | None = None
+    historical_skills: list[str] | None = None
     certifications: list[CertificationItem] | None = None
     projects: list[ProjectItem] | None = None
     languages: list[LanguageItem] | None = None
+    test_scores: list[TestScoreItem] | None = None
     contact_info: ContactInfo | None = None
 
 
@@ -282,7 +299,23 @@ class Meta(BaseModel):
         default_factory=lambda: datetime.now(UTC).isoformat().replace("+00:00", "Z")
     )
     missing_fields: list[str] = Field(default_factory=list)
+    api_type: str | None = None
+    provider_updated_at: str | None = None
+    provider_collected_at: str | None = None
     parse_warnings: list[str] = Field(default_factory=list)
+
+
+def clean_base_profile(value: Any) -> Any:
+    """Omit presentation-only fields from the processed profile, never the original record."""
+    if isinstance(value, list):
+        return [clean_base_profile(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: clean_base_profile(item)
+            for key, item in value.items()
+            if key not in {"raw", "company_url", "institution_url", "institute_url"}
+        }
+    return value
 
 
 class ProfileDocument(BaseModel):
@@ -307,10 +340,13 @@ class ProfileDocument(BaseModel):
 
         Rule 1: If unreachable, 'profile' is {} and 'other_sections' is [].
         Rule 2: If ok, missing fields (None values) are stripped from 'profile'.
-        Rule 3: 'raw_text' is appended at the very end of the JSON object.
+        Rule 3: Append raw_text only if provided.
         Rule 4: 'parse_warnings' is omitted from 'meta' when empty.
         """
         meta_dict = self.meta.model_dump()
+        for key in ("api_type", "provider_updated_at", "provider_collected_at"):
+            if meta_dict[key] is None:
+                meta_dict.pop(key)
         if not meta_dict.get("parse_warnings"):
             meta_dict.pop("parse_warnings", None)
 
@@ -327,6 +363,8 @@ class ProfileDocument(BaseModel):
 
         # Normal profile serialization
         profile_data = self.profile.model_dump(exclude_none=True)
+        if self.meta.api_type == "coresignal_base":
+            profile_data = clean_base_profile(profile_data)
         res = {
             "meta": meta_dict,
             "profile": profile_data,

@@ -11,6 +11,8 @@ input/
 output/
 /output_via_PDL_API/
 /Output_Via_CoreSignal_API/
+/Output_Via_CoreSignal_Realtime_API/
+raw_api_responses/
 /pytest-cache-files-*/
 /flow-tests-*/
 /output-pdl-*/

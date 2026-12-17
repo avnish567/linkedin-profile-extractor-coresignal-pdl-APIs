@@ -6,10 +6,12 @@ import json
 import os
 import subprocess
 import sys
+import warnings
 from collections.abc import Sequence
 from pathlib import Path
 
 # Configuration loaders: read TOML files and merge command-line flags
+from profile_extractor import credentials
 from profile_extractor.config import load_config, read_config_file
 from profile_extractor.fetcher import FakeFetcher, Fetcher
 from profile_extractor.fetcher.coresignal_fetcher import OUTPUT_DIR, CoreSignalFetcher
@@ -148,7 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     Configures subcommands:
     - 'run': Executes profile extraction pipeline (default subcommand).
-    - 'login': Checks local PDL key configuration.
+    - 'login': Checks the selected provider's local key configuration.
     - 'logout': Clears remembered paths.
 
     Returns:
@@ -288,6 +290,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Check whether the selected provider key is configured locally",
     )
     login_parser.add_argument("--provider", choices=("pdl", "coresignal"), help="Require the terminal selection to match this provider")
+    subparsers.add_parser("update-key", help="Save or replace a provider key in Windows Credential Manager")
+    subparsers.add_parser("remove-key", help="Remove a provider key from Windows Credential Manager")
     subparsers.add_parser("reset", aliases=["logout"], help="Clear remembered input and output paths")
 
     # --------------------------------------------------------------------------
@@ -308,18 +312,110 @@ def _choose_provider(required: str | None) -> str | None:
     choices = {"1": "pdl", "pdl": "pdl", "2": "coresignal", "coresignal": "coresignal"}
     while True:
         try:
-            answer = input("Choose an API: [1] PDL or [2] CoreSignal: ").strip().lower()
+            answer = input("Choose an API: [1] PDL, [2] CoreSignal: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             print("Provider selection cancelled.", file=sys.stderr)
             return None
         selected = choices.get(answer)
         if selected:
             break
-        print("Enter 1 for PDL or 2 for CoreSignal.")
+        print("Enter 1 or 2.")
     if required and required != selected:
         print(f"Selection differs from --provider {required}. Run cancelled.", file=sys.stderr)
         return None
     return selected
+
+
+_PROVIDERS = {"pdl": "PDL", "coresignal": "CoreSignal"}
+
+
+def _prompt_key(provider: str, allow_environment: bool = False) -> str | None:
+    name = _PROVIDERS[provider]
+    hint = " Or press Enter to use the environment key." if allow_environment else ""
+    try:
+        with warnings.catch_warnings():
+            # Never let getpass fall back to echoing a secret.
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            key = getpass.getpass(f"Paste your {name} API key, then press Enter.{hint} ").strip()
+    except (EOFError, KeyboardInterrupt, OSError, getpass.GetPassWarning):
+        print("Hidden API key entry cancelled or unavailable.", file=sys.stderr)
+        return None
+    if not key and allow_environment:
+        return ""
+    if not key or not key.isascii() or not key.isprintable() or " " in key:
+        print(f"Enter a valid {name} key without spaces.", file=sys.stderr)
+        return None
+    return key
+
+
+def _run_key(provider: str) -> str | None:
+    name = _PROVIDERS[provider]
+    variable = f"{provider.upper()}_API_KEY"
+    configured = os.environ.get(variable, "").strip()
+    if not sys.stdin.isatty() or os.getenv("PROFILE_EXTRACTOR_GUI_PROMPT") == "1":
+        if not configured:
+            print(f"Set {variable} for a noninteractive run.", file=sys.stderr)
+        return configured or None
+
+    can_save = credentials.SUPPORTED
+    if can_save:
+        try:
+            saved = credentials.read(provider)
+        except OSError:
+            can_save = False
+            print("Credential Manager unavailable. Using a key for this run only.", file=sys.stderr)
+        else:
+            if saved:
+                print(f"Using saved {name} API key.")
+                return saved
+
+    key = _prompt_key(provider, allow_environment=bool(configured))
+    if key == "":
+        return configured
+    if key and can_save:
+        try:
+            credentials.save(provider, key)
+        except OSError:
+            print("Could not save key. Using it for this run only.", file=sys.stderr)
+        else:
+            print(f"{name} API key saved in Windows Credential Manager.")
+    return key
+
+
+def _manage_key(command: str, provider: str) -> int:
+    name = _PROVIDERS[provider]
+    variable = f"{provider.upper()}_API_KEY"
+    configured = bool(os.environ.get(variable, "").strip())
+    try:
+        if command == "login":
+            if configured or (credentials.SUPPORTED and credentials.read(provider)):
+                print(f"{variable} is configured. The next lookup will verify provider access.")
+                return 0
+            print(f"No key configured. Set {variable} or enter a key during extraction.", file=sys.stderr)
+            return 1
+        if not credentials.SUPPORTED:
+            print(f"Key storage requires Windows. Use {variable} instead.", file=sys.stderr)
+            return 1
+        if command == "remove-key":
+            if credentials.remove(provider):
+                print(f"Removed the saved {name} API key.")
+            else:
+                print(f"No saved {name} API key found.")
+            if configured:
+                print(f"{variable} is still set in the environment.")
+            return 0
+        if not sys.stdin.isatty():
+            print("Use an interactive terminal to update the key.", file=sys.stderr)
+            return 1
+        key = _prompt_key(provider)
+        if not key:
+            return 1
+        credentials.save(provider, key)
+        print(f"{name} API key saved. The next lookup will verify provider access.")
+        return 0
+    except OSError:
+        print("Could not access Windows Credential Manager. Check your account permissions.", file=sys.stderr)
+        return 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -343,6 +439,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     known_commands = [
         "run",
         "login",
+        "update-key",
+        "remove-key",
         "logout",
         "reset",
         "gui",
@@ -356,10 +454,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command == "login":
-        args.provider = _choose_provider(args.provider)
-        if not args.provider:
-            return 1
+    if args.command in ("login", "update-key", "remove-key"):
+        provider = _choose_provider(getattr(args, "provider", None))
+        return _manage_key(args.command, provider) if provider else 1
 
     # If no valid subcommand is resolved, display help information
     if not args.command:
@@ -370,17 +467,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         STATE_FILE.unlink(missing_ok=True)
         print("Remembered input and output paths cleared.")
         return 0
-
-    # ==========================================================================
-    # Handler: login (Local API key check)
-    # ==========================================================================
-    if args.command == "login":
-        key = "CORESIGNAL_API_KEY" if args.provider == "coresignal" else "PDL_API_KEY"
-        if os.environ.get(key, "").strip():
-            print(f"{key} is configured. The next lookup will verify provider access.")
-            return 0
-        print(f"Set {key} in your environment before starting extraction.", file=sys.stderr)
-        return 1
 
     # ==========================================================================
     # Handler: gui (Graphical User Interface)
@@ -497,23 +583,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.provider = _choose_provider(args.provider)
             if not args.provider:
                 return 1
-            platform = "PDL" if args.provider == "pdl" else "CoreSignal"
-            configured = os.environ.get(f"{platform.upper()}_API_KEY", "").strip()
-            if not sys.stdin.isatty() and not configured:
-                print(f"Set {platform.upper()}_API_KEY for a noninteractive run.", file=sys.stderr)
+            api_key = _run_key(args.provider)
+            if not api_key:
                 return 1
-            if sys.stdin.isatty():
-                hint = " Or press Enter to use the configured key." if configured else ""
-                try:
-                    api_key = getpass.getpass(
-                        f"Paste your {platform} API key, then press Enter.{hint} "
-                    ).strip() or configured
-                except (EOFError, KeyboardInterrupt, OSError):
-                    print("API key entry cancelled.", file=sys.stderr)
-                    return 1
-                if not api_key:
-                    print(f"A {platform} API key is required.", file=sys.stderr)
-                    return 1
 
         overrides["input_file"] = input_path
 
@@ -525,7 +597,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.provider == "coresignal":
             out_dir_path = Path(OUTPUT_DIR)
             if output_choice and Path(output_choice).resolve() != out_dir_path.resolve():
-                print(f"CoreSignal output goes in {OUTPUT_DIR}. Omit the output argument.", file=sys.stderr)
+                print(f"CoreSignal output goes in {out_dir_path}. Omit the output argument.", file=sys.stderr)
                 return 1
             if run_state.get("last_output") and Path(run_state["last_output"]).resolve() == out_dir_path.resolve():
                 print("CoreSignal destination is also the remembered PDL folder. Select a different PDL folder first.", file=sys.stderr)
@@ -642,12 +714,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             fetcher = FakeFetcher()
         else:
             try:
-                client = CoreSignalFetcher if args.provider == "coresignal" else PDLFetcher
-                fetcher = client(timeout_seconds=config.page_timeout_seconds, api_key=api_key)
+                if args.provider == "pdl":
+                    fetcher = PDLFetcher(timeout_seconds=config.page_timeout_seconds, api_key=api_key)
+                    provider_name = "People Data Labs Person Enrichment"
+                else:
+                    fetcher = CoreSignalFetcher(
+                        timeout_seconds=config.page_timeout_seconds, api_key=api_key
+                    )
+                    provider_name = "CoreSignal"
             except ValueError as exc:
                 print(f"Error: {exc}", file=sys.stderr)
                 return 1
-            print("Provider: CoreSignal Base Employee" if args.provider == "coresignal" else "Provider: People Data Labs Person Enrichment")
+            print(f"Provider: {provider_name}")
 
         # ----------------------------------------------------------------------
         # 5. Execute Pipeline and Pop Output Folder in Windows Explorer
