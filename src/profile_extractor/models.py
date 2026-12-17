@@ -300,6 +300,8 @@ class Meta(BaseModel):
     location_last_updated: str | None = None
     likelihood: int | None = None
     provider_updated_at: str | None = None
+    data_age_days: int | None = None
+    freshness_status: str | None = None
     provider_collected_at: str | None = None
     parse_warnings: list[str] = Field(default_factory=list)
 
@@ -345,6 +347,8 @@ class ProfileDocument(BaseModel):
         for key in (
             "api_type",
             "provider_updated_at",
+            "data_age_days",
+            "freshness_status",
             "provider_collected_at",
             "job_verification_age_days",
             "location_update_age_days",

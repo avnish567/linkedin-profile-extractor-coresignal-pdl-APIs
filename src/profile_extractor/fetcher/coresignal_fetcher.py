@@ -6,6 +6,7 @@ import socket
 import ssl
 import sys
 import threading
+from datetime import UTC, datetime
 from http.client import HTTPException, HTTPSConnection, IncompleteRead
 from urllib.parse import quote
 
@@ -315,6 +316,33 @@ def _connection_detail(exc: OSError | HTTPException) -> str:
     return f"{problem} ({label}, code {code})" if code is not None else f"{problem} ({label})"
 
 
+def _set_freshness(meta: Meta) -> None:
+    """Compare UTC calendar dates, treating unzoned provider timestamps as UTC."""
+    meta.freshness_status = "Unknown"
+    if not meta.provider_updated_at:
+        return
+    try:
+        updated = datetime.fromisoformat(meta.provider_updated_at)
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=UTC)
+        observed = updated.astimezone(UTC).date()
+    except (ValueError, OverflowError):
+        return
+    age = (datetime.fromisoformat(meta.fetched_at).date() - observed).days
+    if age < 0:
+        return
+    meta.data_age_days = age
+    if age <= 30:
+        meta.freshness_status = "Fresh"
+    elif age <= 60:
+        meta.freshness_status = "Moderately recent"
+    else:
+        meta.freshness_status = "Potentially outdated" if age <= 90 else "Stale"
+        meta.parse_warnings.append(
+            f"CoreSignal record last updated {age} days ago ({meta.freshness_status})."
+        )
+
+
 class CoreSignalFetcher:
     profile_suffix = "_CoreSignal_API"
 
@@ -419,6 +447,7 @@ class CoreSignalFetcher:
                         record, "updated_at", "last_updated_at", "last_updated"
                     )
                     meta.provider_collected_at = _text(record, "collected_at", "last_collected_at")
+                    _set_freshness(meta)
                     document = ProfileDocument(meta=meta, profile=profile)
                     return FetchResult(url=url, status=Status.OK, document=document)
             else:

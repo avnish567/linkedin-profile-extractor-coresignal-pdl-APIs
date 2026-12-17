@@ -1,6 +1,7 @@
 """Offline CoreSignal transport and output isolation tests."""
 
 import json
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, call
 
@@ -82,7 +83,8 @@ def test_switching_providers_preserves_outputs(tmp_path, monkeypatch):
     monkeypatch.delenv("CORESIGNAL_API_KEY", raising=False)
     run("first", "--output", str(pdl_dir))
     original = snapshot(pdl_dir)
-    assert Path("profiles/first_PDL_API.json") in original
+    pdl_meta = json.loads(original[Path("profiles/first_PDL_API.json")])["meta"]
+    assert {"data_age_days", "freshness_status"}.isdisjoint(pdl_meta)
     assert Path("run_summary.json") in original
 
     monkeypatch.delenv("PDL_API_KEY")
@@ -92,6 +94,8 @@ def test_switching_providers_preserves_outputs(tmp_path, monkeypatch):
     assert "last_output" not in json.loads(Path(".run_state.json").read_text())
     second = snapshot(core_dir)
     base = json.loads(second[Path("profiles/second_CoreSignal_API.json")])
+    assert base["meta"]["freshness_status"] == "Unknown"
+    assert "data_age_days" not in base["meta"]
     assert "about" not in base["meta"]["missing_fields"]
     assert Path("profiles/second_CoreSignal_API.json") in second
     assert Path("run_summary.json") in second
@@ -516,3 +520,55 @@ def test_failed_refresh_keeps_previous_profile(tmp_path, monkeypatch):
     book.close()
     assert "10054" in detail and "private" not in detail
     assert "4 attempts" in detail and "retained" in detail
+
+
+@pytest.mark.parametrize(
+    ("days", "expected"),
+    [
+        (0, "Fresh"),
+        (30, "Fresh"),
+        (31, "Moderately recent"),
+        (60, "Moderately recent"),
+        (61, "Potentially outdated"),
+        (90, "Potentially outdated"),
+        (91, "Stale"),
+        (-1, "Unknown"),
+    ],
+)
+def test_record_freshness(days, expected):
+    today = date(2026, 12, 17)
+    stamp = f"{today - timedelta(days=days)} 23:15:00"
+    meta = core.Meta(
+        source_url="test",
+        slug="test",
+        status=core.Status.OK,
+        fetched_at="2026-12-17T00:15:00Z",
+        provider_updated_at=stamp,
+    )
+    core._set_freshness(meta)
+    assert meta.provider_updated_at == stamp
+    assert meta.freshness_status == expected
+    assert meta.data_age_days == (days if days >= 0 else None)
+    assert bool(meta.parse_warnings) == (days > 60)
+
+
+@pytest.mark.parametrize(
+    ("stamp", "age"),
+    [
+        (None, None),
+        ("invalid", None),
+        ("2026-02-30", None),
+        ("2026-12-17T01:00:00+03:00", 1),
+    ],
+)
+def test_freshness_dates(stamp, age):
+    meta = core.Meta(
+        source_url="test",
+        slug="test",
+        status=core.Status.OK,
+        fetched_at="2026-12-17T00:15:00Z",
+        provider_updated_at=stamp,
+    )
+    core._set_freshness(meta)
+    assert meta.data_age_days == age
+    assert meta.freshness_status == ("Unknown" if age is None else "Fresh")
