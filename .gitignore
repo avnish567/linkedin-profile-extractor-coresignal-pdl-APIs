@@ -1,4 +1,4 @@
-# Environments and Python
+# Python environments and compiled files
 .venv/
 venv/
 __pycache__/
@@ -6,31 +6,29 @@ __pycache__/
 *.pyo
 *.pyd
 
-# Project specific gitignored directories (Plan Section 6)
+# Credentials, local settings and logs
+.env
+.auth/
+.run_state.json
+logs/
+
+# Private inputs and test data
 input/
+/candidates.xlsx
+/profiles.xlsx
+tests/fixtures/private/
+
+# Extraction results and raw responses
 output/
 /output_via_PDL_API/
 /Output_Via_CoreSignal_API/
-/Output_Via_CoreSignal_Realtime_API/
 raw_api_responses/
-/pytest-cache-files-*/
-/flow-tests-*/
-/output-pdl-*/
-/Previous PDL output (backup)/
-.auth/
-logs/
-.run_state.json
-tests/fixtures/private/
 
-# Tool and cache artifacts
+# Test caches and build artifacts
+/pytest-cache-files-*/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
 *.egg-info/
 dist/
 build/
-
-/candidates.xlsx
-/profiles.xlsx
-/tests/fixtures/live/
-.env

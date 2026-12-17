@@ -16,6 +16,7 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from profile_extractor.fetcher.coresignal_fetcher import OUTPUT_DIR
+from profile_extractor.fetcher.pdl_fetcher import PDL_OUTPUT_DIR
 
 # Path to persistent run state file (shared with CLI)
 STATE_FILE = Path(".run_state.json")
@@ -81,16 +82,11 @@ class ExtractorApp:
         elif default_input and not Path(default_input).is_file():
             default_input = ""
 
-        default_output = run_state.get("last_output", "output")
-        if ("AppData" in default_output and "Temp" in default_output) or not default_output:
-            default_output = "output"
-
         # Reactive Variables
         self.input_var = tk.StringVar(value=default_input)
         self.provider_var = tk.StringVar(value="PDL")
-        self._pdl_output = default_output
         self.key_hint = tk.StringVar(value="Set PDL_API_KEY before launching the app.")
-        self.output_var = tk.StringVar(value=default_output)
+        self.output_var = tk.StringVar(value=PDL_OUTPUT_DIR)
 
         self.prune_var = tk.BooleanVar(value=False)
         self.workers_var = tk.IntVar(value=1)
@@ -177,13 +173,11 @@ class ExtractorApp:
         ttk.Label(paths_frame, text="Output Directory:").grid(
             row=2, column=0, sticky=tk.W, padx=(0, 8), pady=3
         )
-        self.output_entry = ttk.Entry(paths_frame, textvariable=self.output_var, width=54)
+        self.output_entry = ttk.Entry(paths_frame, textvariable=self.output_var, width=54, state="readonly")
         self.output_entry.grid(row=2, column=1, sticky=tk.EW, padx=(0, 8), pady=3)
 
         btn_box = ttk.Frame(paths_frame)
         btn_box.grid(row=2, column=2, sticky=tk.W, pady=3)
-        self.browse_output_btn = ttk.Button(btn_box, text="Browse...", command=self._browse_output)
-        self.browse_output_btn.pack(side=tk.LEFT, padx=(0, 4))
         open_output_btn = ttk.Button(btn_box, text="Open Folder", command=self._open_output_dir)
         open_output_btn.pack(side=tk.LEFT)
 
@@ -377,11 +371,7 @@ class ExtractorApp:
 
     def _change_provider(self, *_args: str) -> None:
         core = self.provider_var.get() == "CoreSignal"
-        if core:
-            self._pdl_output = self.output_var.get()
-        self.output_var.set(OUTPUT_DIR if core else self._pdl_output)
-        self.output_entry.configure(state="readonly" if core else "normal")
-        self.browse_output_btn.configure(state="disabled" if core else "normal")
+        self.output_var.set(OUTPUT_DIR if core else PDL_OUTPUT_DIR)
         key = "CORESIGNAL_API_KEY" if core else "PDL_API_KEY"
         self.key_hint.set(f"Set {key} before launching the app.")
 
@@ -400,15 +390,9 @@ class ExtractorApp:
         if chosen:
             self.input_var.set(chosen)
 
-    def _browse_output(self) -> None:
-        """Open folder picker dialog for output destination."""
-        chosen = filedialog.askdirectory(title="Select Output Directory")
-        if chosen:
-            self.output_var.set(chosen)
-
     def _open_output_dir(self) -> None:
         """Open the currently specified output directory in Windows Explorer."""
-        out_path = Path(self.output_var.get().strip() or "output")
+        out_path = Path(self.output_var.get().strip())
         try:
             out_path.mkdir(parents=True, exist_ok=True)
             if sys.platform == "win32":
@@ -486,13 +470,9 @@ class ExtractorApp:
             )
             return
 
-        if not output_path_str:
-            output_path_str = "output"
-            self.output_var.set(output_path_str)
-
         # Persist remembered state for future CLI and GUI sessions
         if self.provider_var.get() == "PDL":
-            _save_run_state({"last_input": str(input_path.resolve()), "last_output": output_path_str})
+            _save_run_state({"last_input": str(input_path.resolve())})
 
         # Assemble CLI argument list
         cmd: list[str] = [
@@ -657,8 +637,7 @@ class ExtractorApp:
         # 3. Clear GUI fields
         self.input_var.set("")
         self.provider_var.set("PDL")
-        self._pdl_output = "output"
-        self.output_var.set("output")
+        self.output_var.set(PDL_OUTPUT_DIR)
         self.status_var.set("Presets Purged")
         self.status_display.config(foreground="#ce9178")
 

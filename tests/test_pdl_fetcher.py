@@ -65,7 +65,7 @@ def run_sheet(tmp_path, monkeypatch, count):
         book.active.append([f"https://www.linkedin.com/in/person-{idx}/"])
     book.save("input.xlsx")
     Path("config.toml").write_text("delay_seconds_min=0\ndelay_seconds_max=0\n")
-    return cli.main(["run", "input.xlsx", "out", "--no-open"])
+    return cli.main(["run", "input.xlsx", "--no-open"])
 
 
 def response(data):
@@ -114,7 +114,7 @@ def test_default_cli_mixed_outcomes(tmp_path, monkeypatch, pdl):
     )
     assert run_sheet(tmp_path, monkeypatch, 2) == 0
     assert len(requests) == 2
-    doc = json.loads(Path("out/profiles/person-0_PDL_API.json").read_text(encoding="utf-8"))
+    doc = json.loads(Path("output_via_PDL_API/profiles/person-0_PDL_API.json").read_text(encoding="utf-8"))
     assert doc["profile"]["name"] == "Example Person"
     assert doc["profile"]["about"] == "Builds tools"
     assert doc["profile"]["experience"][0]["company"] == "Example"
@@ -130,12 +130,12 @@ def test_default_cli_mixed_outcomes(tmp_path, monkeypatch, pdl):
     assert "contact_info" not in doc["profile"]
     assert doc["meta"]["source_url"] == requests[0]
     assert doc["meta"]["missing_fields"] == []
-    assert not Path("out/_raw_html").exists()
-    summary = json.loads(Path("out/run_summary.json").read_text())
+    assert not Path("output_via_PDL_API/_raw_html").exists()
+    summary = json.loads(Path("output_via_PDL_API/run_summary.json").read_text())
     assert summary["ok_count"] == 1
     assert summary["unreachable_by_reason"] == {"no_provider_match": 1}
     assert summary["genuinely_missing_count"] == 0
-    report = load_workbook("out/unreachable_profiles.xlsx", read_only=True)
+    report = load_workbook("output_via_PDL_API/unreachable_profiles.xlsx", read_only=True)
     try:
         assert "no_provider_match" in next(report.active.iter_rows(min_row=2, values_only=True))
     finally:
@@ -151,11 +151,11 @@ def test_account_failure_after_success(tmp_path, monkeypatch, pdl, code, reason)
     responses.extend([response({"full_name": "Example"}), (code, {}, b"")])
     assert run_sheet(tmp_path, monkeypatch, 3) == 1
     assert len(requests) == 2
-    summary = json.loads(Path("out/run_summary.json").read_text())
+    summary = json.loads(Path("output_via_PDL_API/run_summary.json").read_text())
     assert summary["ok_count"] == 1
     assert summary["not_processed_count"] == 1
     assert summary["unreachable_by_reason"] == {reason: 1}
-    doc = json.loads(Path("out/profiles/person-0_PDL_API.json").read_text())
+    doc = json.loads(Path("output_via_PDL_API/profiles/person-0_PDL_API.json").read_text())
     assert "headline" in doc["meta"]["missing_fields"]
 
 
@@ -287,7 +287,7 @@ def test_rate_limit_stops_batch(tmp_path, monkeypatch, pdl, responses, expected_
     queued.extend(responses)
     assert run_sheet(tmp_path, monkeypatch, 2) == 1
     assert len(requests) == expected_count
-    summary = json.loads(Path("out/run_summary.json").read_text())
+    summary = json.loads(Path("output_via_PDL_API/run_summary.json").read_text())
     assert summary["unreachable_by_reason"] == {"rate_limited": 1}
     assert summary["not_processed_count"] == 1
 
@@ -345,3 +345,22 @@ def test_certificate_failure_preserves_diagnostic(pdl, monkeypatch):
     assert result.detail == (
         "Could not verify the HTTPS certificate for api.peopledatalabs.com: certificate has expired"
     )
+
+
+@pytest.mark.parametrize("custom", [[], ["--output", "custom"], ["custom"]])
+def test_pdl_fixed_output(tmp_path, monkeypatch, pdl, custom):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("builtins.input", lambda _: "1")
+    Path("input.csv").write_text("LinkedIn URL\nhttps://www.linkedin.com/in/sample/\n")
+    Path(".run_state.json").write_text('{"last_output":"remembered"}')
+    Path("config.toml").write_text('output_dir = "configured"')
+    pdl[0].append((200, {}, b'{"status":200,"data":{"full_name":"Sample"}}'))
+    code = cli.main(["run", "input.csv", *custom, "--no-open"])
+    assert not any(Path(name).exists() for name in ("custom", "remembered", "configured"))
+    if custom:
+        assert code == 1
+        assert not pdl[1]
+    else:
+        assert code == 0
+        assert Path("output_via_PDL_API/profiles/sample_PDL_API.json").is_file()
+        assert Path("output_via_PDL_API/run_summary.json").is_file()

@@ -15,7 +15,7 @@ from typing import Any, TypeVar
 
 from profile_extractor.config import ExtractorConfig
 from profile_extractor.fetcher import FakeFetcher, Fetcher
-from profile_extractor.fetcher.pdl_fetcher import ProviderRunStopped
+from profile_extractor.fetcher.pdl_fetcher import PDL_OUTPUT_DIR, PDLFetcher, ProviderRunStopped
 from profile_extractor.logging_setup import get_logger
 from profile_extractor.models import (
     PROVIDER_STOP_REASONS,
@@ -293,6 +293,8 @@ def run_pipeline(
         RunSummary object with fully reconciled audit statistics.
     """
     logger = get_logger()
+    if isinstance(fetcher, PDLFetcher):
+        config = config.model_copy(update={"output_dir": Path(PDL_OUTPUT_DIR)})
     start_time = datetime.now(UTC)
     started_at_str = start_time.isoformat().replace("+00:00", "Z")
     logger.info("Starting pipeline run on %s", config.input_file)

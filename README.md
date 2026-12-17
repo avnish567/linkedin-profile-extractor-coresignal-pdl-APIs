@@ -61,7 +61,7 @@ Each lookup may use credits. A full run checks the first profile again, even if 
 
 ## 5. Find your results
 
-When PowerShell shows **Execution finished**, open the output folder shown in the terminal. By default, PDL uses `output` and CoreSignal uses `Output_Via_CoreSignal_API`.
+When PowerShell shows **Execution finished**, open the output folder shown in the terminal. PDL always saves results in `output_via_PDL_API` and CoreSignal uses `Output_Via_CoreSignal_API`.
 
 | Open | What you'll find |
 | --- | --- |

@@ -206,6 +206,9 @@ def _retry_delay(headers: dict[str, str]) -> float:
         return 2
 
 
+PDL_OUTPUT_DIR = "output_via_PDL_API"
+
+
 class ProviderRunStopped(Exception):
     """Another worker stopped this run before this request could be made."""
 

@@ -112,7 +112,7 @@ def test_gui_purge_presets(root: tk.Tk, tmp_path: Path, monkeypatch: pytest.Monk
     assert not mock_state_file.exists()
     assert mock_auth_file.exists()
     assert app.input_var.get() == ""
-    assert app.output_var.get() == "output"
+    assert app.output_var.get() == "output_via_PDL_API"
     assert app.status_var.get() == "Presets Purged"
 
 
@@ -149,7 +149,8 @@ def test_gui_workers_in_command(provider: str, root: tk.Tk, tmp_path: Path, monk
     app.provider_var.set("CoreSignal")
     assert app.output_var.get() == "Output_Via_CoreSignal_API"
     app.provider_var.set("PDL")
-    assert app.output_var.get() == str(tmp_path / "out")
+    assert app.output_var.get() == "output_via_PDL_API"
+    assert app.output_entry.instate(["readonly"])
     app.provider_var.set(provider)
     app.workers_var.set(4)
 

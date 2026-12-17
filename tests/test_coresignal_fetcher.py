@@ -52,7 +52,7 @@ def test_provider_errors(monkeypatch, status, reason):
 
 def test_switching_providers_preserves_outputs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    pdl_dir = tmp_path / "My_PDL_Results"
+    pdl_dir = tmp_path / "output_via_PDL_API"
     core_dir = tmp_path / core.OUTPUT_DIR
     monkeypatch.setattr(
         PDLFetcher,
@@ -86,7 +86,7 @@ def test_switching_providers_preserves_outputs(tmp_path, monkeypatch):
     monkeypatch.setenv("CORESIGNAL_API_KEY", "core-test")
     run("second")
     assert snapshot(pdl_dir) == original
-    assert json.loads(Path(".run_state.json").read_text())["last_output"] == str(pdl_dir)
+    assert "last_output" not in json.loads(Path(".run_state.json").read_text())
     second = snapshot(core_dir)
     base = json.loads(second[Path("profiles/second_CoreSignal_API.json")])
     assert "about" not in base["meta"]["missing_fields"]

@@ -15,7 +15,7 @@ from profile_extractor import credentials
 from profile_extractor.config import load_config, read_config_file
 from profile_extractor.fetcher import FakeFetcher, Fetcher
 from profile_extractor.fetcher.coresignal_fetcher import OUTPUT_DIR, CoreSignalFetcher
-from profile_extractor.fetcher.pdl_fetcher import PDLFetcher
+from profile_extractor.fetcher.pdl_fetcher import PDL_OUTPUT_DIR, PDLFetcher
 
 # Centralized logging setup
 from profile_extractor.logging_setup import setup_logging
@@ -181,7 +181,7 @@ def build_parser() -> argparse.ArgumentParser:
         "output_pos",
         nargs="?",
         default=None,
-        help="Optional output directory anywhere on machine (positional shorthand for -o)",
+        help="Provider output directory (fixed for live runs)",
     )
 
     # Explicit flag arguments
@@ -195,7 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         "-o",
         dest="output_dir",
-        help="Directory to save extracted JSON files and reports (can be anywhere on the machine)",
+        help="Output directory must match the selected provider folder",
     )
     run_parser.add_argument(
         "--config",
@@ -574,7 +574,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print("\nUsage example:", file=sys.stderr)
             print(r'  .\run "C:\path\to\profiles.xlsx"', file=sys.stderr)
-            print(r'  .\run "C:\path\to\profiles.xlsx" "C:\path\to\output_dir"', file=sys.stderr)
             print("=" * 70 + "\n", file=sys.stderr)
             return 1
 
@@ -591,17 +590,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         # ----------------------------------------------------------------------
         # 2. Resolve Output Directory Path
-        # Precedence: Explicit CLI arg > Remembered run state > config.toml > 'output'
+        # Only offline demos can use custom or remembered output paths.
         # ----------------------------------------------------------------------
         out_dir_path: Path
-        if args.provider == "coresignal":
-            out_dir_path = Path(OUTPUT_DIR)
+        if not args.fake:
+            out_dir_path = Path(PDL_OUTPUT_DIR if args.provider == "pdl" else OUTPUT_DIR)
             if output_choice and Path(output_choice).resolve() != out_dir_path.resolve():
-                print(f"CoreSignal output goes in {out_dir_path}. Omit the output argument.", file=sys.stderr)
+                print(
+                    f"{_PROVIDERS[args.provider]} output goes in {out_dir_path}. Omit the output argument.",
+                    file=sys.stderr,
+                )
                 return 1
-            if run_state.get("last_output") and Path(run_state["last_output"]).resolve() == out_dir_path.resolve():
-                print("CoreSignal destination is also the remembered PDL folder. Select a different PDL folder first.", file=sys.stderr)
-                return 1
+            run_state.pop("last_output", None)
         elif output_choice:
             candidate_out = Path(output_choice)
             # Guard against specifying an existing file path as the output directory
